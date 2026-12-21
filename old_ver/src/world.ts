@@ -1,0 +1,1040 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { sampleTrack, type TrackLayout } from './tracks';
+import {
+  buildCyberMegapolisScenery,
+  updateCyberPlasmaLogoLanguage,
+  type AnimatedSceneryItem,
+} from './cyberMegapolis';
+import { buildPixelValleyScenery, updatePixelPlasmaLogoLanguage } from './pixelValley';
+import { buildNeoOasisScenery, updateOasisPlasmaLogoLanguage } from './neoOasis';
+import { buildPortalHubScenery, updatePortalPlasmaLogoLanguage } from './portalHub';
+import { getTrackAtmosphere, readStoredTimeOfDay, resolveTimeOfDay } from './atmosphere';
+import { t } from './i18n';
+import type { LanguageCode, ResolvedTimeOfDay, TimeOfDayMode, TrackConfig } from './types';
+
+export interface LoadedModels {
+  kartScene: THREE.Group;
+  obstacleScene: THREE.Group;
+  grandstandScene: THREE.Group;
+  roadTexture: THREE.Texture;
+}
+
+export interface KartVisual {
+  root: THREE.Group;
+  bodyTilt: THREE.Group;
+  flameLeft: THREE.Mesh;
+  flameRight: THREE.Mesh;
+  detachables: THREE.Object3D[];
+  detachedMask: boolean[];
+  shieldFlash: number;
+}
+
+export interface DebrisPiece {
+  mesh: THREE.Object3D;
+  vel: THREE.Vector3;
+  angVel: THREE.Vector3;
+  life: number;
+}
+
+export interface SparkBurst {
+  points: THREE.Points;
+  velocities: Float32Array;
+  life: number;
+  maxLife: number;
+}
+
+interface FloatingObstacleAnim {
+  root: THREE.Object3D;
+  baseY: number;
+  phase: number;
+}
+
+export class WorldRenderer {
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly scene: THREE.Scene;
+  public readonly camera: THREE.PerspectiveCamera;
+  public readonly composer: EffectComposer;
+  public readonly bloomPass: UnrealBloomPass;
+  public readonly sunLight: THREE.DirectionalLight;
+  public readonly hemiLight: THREE.HemisphereLight;
+  public readonly sunLightOffset = new THREE.Vector3(30, 52, -35);
+  public readonly skyUniforms: {
+    uTopColor: { value: THREE.Color };
+    uMidColor: { value: THREE.Color };
+    uHorizonColor: { value: THREE.Color };
+    uTime: { value: number };
+    uPortalMode: { value: number };
+    uSunDir: { value: THREE.Vector3 };
+    uSunHaloColor: { value: THREE.Color };
+    uSunDiscColor: { value: THREE.Color };
+    uSunGlowScale: { value: number };
+    uCloudColor: { value: THREE.Color };
+    uCloudOpacity: { value: number };
+    uStarIntensity: { value: number };
+  };
+
+  public trackGroup = new THREE.Group();
+  public dynamicGroup = new THREE.Group();
+  public garageGroup = new THREE.Group();
+  public garageKart: THREE.Group | null = null;
+  public coinMeshes: THREE.Mesh[] = [];
+  public ringMeshes: THREE.Group[] = [];
+  public boostMeshes: THREE.Mesh[] = [];
+  public debris: DebrisPiece[] = [];
+  public sparks: SparkBurst[] = [];
+
+  private floatingObstacles: FloatingObstacleAnim[] = [];
+  private animatedScenery: AnimatedSceneryItem[] = [];
+  private sceneryUpdaters: Array<(dt: number, elapsed: number) => void> = [];
+  private models: LoadedModels | null = null;
+  private skyMesh: THREE.Mesh;
+  private resizeHandler: () => void;
+  private currentTrackConfig: TrackConfig | null = null;
+  private timeOfDayMode: TimeOfDayMode = readStoredTimeOfDay();
+  private resolvedTimeOfDay: ResolvedTimeOfDay = resolveTimeOfDay(this.timeOfDayMode);
+  private baseFogDensity = 0.00105;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    const isMobile = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 860;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.FogExp2(0x3b1f4c, 0.0009);
+
+    this.camera = new THREE.PerspectiveCamera(
+      62,
+      Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
+      0.2,
+      1800,
+    );
+    this.camera.position.set(0, 6, 14);
+
+    // Post-processing pipeline (runs uniformly on all renderers)
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, window.innerWidth / 2), Math.max(1, window.innerHeight / 2)),
+      0.26,
+      0.38,
+      0.88,
+    );
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
+
+    // Lighting rig (kept constant across scenes to avoid shader recompiles)
+    this.hemiLight = new THREE.HemisphereLight(0xffb8e6, 0x262958, 1.85);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xffcf9e, 2.8);
+    this.sunLight.position.set(35, 58, -45);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 5;
+    this.sunLight.shadow.camera.far = 180;
+    const d = 32;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    // Dynamic atmosphere sky dome shader (adapts smoothly to dawn, day, dusk, night & track)
+    this.skyUniforms = {
+      uTopColor: { value: new THREE.Color(0x151442) },
+      uMidColor: { value: new THREE.Color(0x6e2569) },
+      uHorizonColor: { value: new THREE.Color(0xff7755) },
+      uTime: { value: 0 },
+      uPortalMode: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(0.2, 0.15, -0.97).normalize() },
+      uSunHaloColor: { value: new THREE.Color(0xff7b42) },
+      uSunDiscColor: { value: new THREE.Color(0xffebcc) },
+      uSunGlowScale: { value: 1.0 },
+      uCloudColor: { value: new THREE.Color(0xff6e9e) },
+      uCloudOpacity: { value: 0.24 },
+      uStarIntensity: { value: 0.35 },
+    };
+    const skyGeo = new THREE.SphereGeometry(1200, 32, 20);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: this.skyUniforms,
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTopColor;
+        uniform vec3 uMidColor;
+        uniform vec3 uHorizonColor;
+        uniform float uTime;
+        uniform float uPortalMode;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunHaloColor;
+        uniform vec3 uSunDiscColor;
+        uniform float uSunGlowScale;
+        uniform vec3 uCloudColor;
+        uniform float uCloudOpacity;
+        uniform float uStarIntensity;
+        varying vec3 vWorldDir;
+
+        float hash31(vec3 p) {
+          p = fract(p * vec3(443.897, 441.423, 437.195));
+          p += dot(p, p.yzx + 19.19);
+          return fract((p.x + p.y) * p.z);
+        }
+
+        void main() {
+          vec3 dir = normalize(vWorldDir);
+          float h = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
+          vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.42, 0.65, h));
+          col = mix(col, uTopColor, smoothstep(0.62, 0.92, h));
+
+          // Deepen the lower abyss below the horizon on Portal Hub for crisp black/sky-blue contrast
+          float lowerAbyss = smoothstep(0.48, 0.22, h) * uPortalMode;
+          col = mix(col, uTopColor, lowerAbyss * 0.82);
+
+          // Procedural twinkling starfield in the upper dome (dawn/dusk/night)
+          if (uStarIntensity > 0.01 && dir.y > 0.04) {
+            vec3 cell = floor(dir * 165.0);
+            float rnd = hash31(cell);
+            if (rnd > 0.992) {
+              vec3 cellCenter = normalize(cell + 0.5);
+              float d = length(dir - cellCenter) * 165.0;
+              float starShape = smoothstep(0.42, 0.05, d);
+              float twinkle = 0.65 + 0.35 * sin(uTime * (2.0 + fract(rnd * 73.1) * 3.5) + rnd * 60.0);
+              float elevFade = smoothstep(0.05, 0.28, dir.y);
+              vec3 starCol = mix(vec3(0.85, 0.93, 1.0), vec3(1.0, 0.95, 0.85), fract(rnd * 19.7));
+              col += starCol * starShape * twinkle * elevFade * uStarIntensity * 1.15;
+            }
+          }
+
+          // Glowing sun / moon / energy star
+          vec3 sunDir = normalize(uSunDir);
+          float sunDot = max(dot(dir, sunDir), 0.0);
+          col += uSunHaloColor * pow(sunDot, 14.0) * 0.72 * uSunGlowScale;
+          col += uSunDiscColor * smoothstep(0.9962, 0.9992, sunDot) * 1.35 * max(0.75, uSunGlowScale);
+
+          // Stylized cloud / aurora ribbons
+          float band = sin(dir.x * 9.0 + uTime * 0.08) * cos(dir.z * 6.0 - uTime * 0.05);
+          float cloudMask = smoothstep(0.48, 0.58, h) * (1.0 - smoothstep(0.64, 0.78, h));
+          col += uCloudColor * max(band, 0.0) * cloudMask * uCloudOpacity;
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    this.skyMesh = new THREE.Mesh(skyGeo, skyMat);
+    this.skyMesh.frustumCulled = false;
+    this.scene.add(this.skyMesh);
+
+    this.scene.add(this.trackGroup);
+    this.scene.add(this.dynamicGroup);
+    this.garageGroup.visible = false;
+    this.scene.add(this.garageGroup);
+
+    // Handle context loss gracefully
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+    });
+
+    this.resizeHandler = () => this.onResize();
+    window.addEventListener('resize', this.resizeHandler);
+  }
+
+  onResize(): void {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+    this.composer.setSize(w, h);
+    this.bloomPass.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+  }
+
+  async loadAssets(onProgress: (p: number, label: string) => void): Promise<LoadedModels> {
+    const gltfLoader = new GLTFLoader();
+    const texLoader = new THREE.TextureLoader();
+
+    onProgress(0.18, t().loadKarts);
+    const kartGltf = await gltfLoader.loadAsync('assets/models/flying_kart.glb');
+
+    onProgress(0.38, t().loadArenas);
+    const [obsGltf, standGltf] = await Promise.all([
+      gltfLoader.loadAsync('assets/models/obstacle_drone.glb'),
+      gltfLoader.loadAsync('assets/models/grandstand.glb'),
+    ]);
+
+    onProgress(0.58, t().loadTextures);
+    const roadTexture = await texLoader.loadAsync('assets/textures/track_road.jpg');
+    roadTexture.colorSpace = THREE.SRGBColorSpace;
+    roadTexture.wrapS = THREE.RepeatWrapping;
+    roadTexture.wrapT = THREE.RepeatWrapping;
+    roadTexture.anisotropy = 4;
+
+    this.models = {
+      kartScene: kartGltf.scene,
+      obstacleScene: obsGltf.scene,
+      grandstandScene: standGltf.scene,
+      roadTexture,
+    };
+
+    this.buildGarageShowcase();
+    return this.models;
+  }
+
+  getModels(): LoadedModels {
+    if (!this.models) throw new Error('Assets not loaded yet');
+    return this.models;
+  }
+
+  private buildGarageShowcase(): void {
+    if (!this.models) return;
+    this.garageGroup.clear();
+
+    const baseGeo = new THREE.CylinderGeometry(4.4, 4.9, 0.55, 36);
+    const baseMat = new THREE.MeshStandardMaterial({
+      color: 0x161a36,
+      metalness: 0.75,
+      roughness: 0.25,
+    });
+    const base = new THREE.Mesh(baseGeo, baseMat);
+    base.position.set(0, -0.28, 0);
+    base.receiveShadow = true;
+    this.garageGroup.add(base);
+
+    const ringGeo = new THREE.TorusGeometry(4.45, 0.1, 12, 48);
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: 0x2cf4ff,
+      emissive: 0x2cf4ff,
+      emissiveIntensity: 2.2,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.03;
+    this.garageGroup.add(ring);
+
+    const visual = this.createKartVisual(0xff2e63, 0x2cf4ff);
+    visual.root.position.set(0, 0.12, 0);
+    this.garageKart = visual.root;
+    this.garageGroup.add(visual.root);
+  }
+
+  createKartVisual(paintHex: number, glowHex: number): KartVisual {
+    const models = this.getModels();
+    const root = new THREE.Group();
+    const bodyTilt = new THREE.Group();
+    root.add(bodyTilt);
+
+    const clone = models.kartScene.clone(true);
+    const detachables: THREE.Object3D[] = [];
+    const detachNames = ['wing_left', 'wing_right', 'spoiler', 'front_wing'];
+
+    clone.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+        if (child.material instanceof THREE.MeshStandardMaterial) {
+          const m = child.material.clone();
+          if (m.name === 'hull_paint') {
+            m.color.setHex(paintHex);
+          } else if (m.name === 'glow_trim') {
+            m.color.setHex(glowHex);
+            m.emissive.setHex(glowHex);
+            m.emissiveIntensity = 2.6;
+          } else if (m.name === 'thruster_core') {
+            m.emissive.setHex(0xff5522);
+            m.emissiveIntensity = 3.5;
+          }
+          child.material = m;
+        }
+        if (detachNames.includes(child.name)) {
+          detachables.push(child);
+        }
+      }
+    });
+
+    clone.rotation.y = Math.PI;
+    bodyTilt.add(clone);
+
+    const flameGeo = new THREE.ConeGeometry(0.24, 1.9, 12);
+    flameGeo.rotateX(-Math.PI / 2);
+    flameGeo.translate(0, 0, -0.95);
+    const flameMat = new THREE.MeshBasicMaterial({
+      color: 0xff6b35,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const flameLeft = new THREE.Mesh(flameGeo, flameMat.clone());
+    flameLeft.position.set(-0.38, 0.6, -1.65);
+    const flameRight = new THREE.Mesh(flameGeo, flameMat.clone());
+    flameRight.position.set(0.38, 0.6, -1.65);
+    bodyTilt.add(flameLeft, flameRight);
+
+    return {
+      root,
+      bodyTilt,
+      flameLeft,
+      flameRight,
+      detachables,
+      detachedMask: detachables.map(() => false),
+      shieldFlash: 0,
+    };
+  }
+
+  buildTrackScene(layout: TrackLayout): void {
+    const cfg = layout.config;
+    this.clearTrackScene();
+    this.applyTrackTheme(cfg);
+
+    const models = this.getModels();
+    const halfW = cfg.roadWidth * 0.5;
+
+    const isPortal = cfg.id === 'portal';
+    const roadMat = new THREE.MeshStandardMaterial({
+      map: models.roadTexture,
+      color: isPortal ? 0x6e85a1 : 0xffffff,
+      roughness: isPortal ? 0.32 : 0.42,
+      metalness: isPortal ? 0.55 : 0.35,
+    });
+    const underMat = new THREE.MeshStandardMaterial({
+      color: isPortal ? 0x050810 : 0x161936,
+      emissive: cfg.railColor,
+      emissiveIntensity: 0.35,
+      side: THREE.BackSide,
+    });
+    const railMat = new THREE.MeshStandardMaterial({
+      color: cfg.railColor,
+      emissive: cfg.railColor,
+      emissiveIntensity: 2.2,
+      roughness: 0.2,
+    });
+    const launchEdgeMat = new THREE.MeshStandardMaterial({
+      color: 0xffa030,
+      emissive: 0xff5e1a,
+      emissiveIntensity: 1.05,
+      roughness: 0.3,
+    });
+    const landingEdgeMat = new THREE.MeshStandardMaterial({
+      color: 0x30e88c,
+      emissive: 0x16c8d8,
+      emissiveIntensity: 1.15,
+      roughness: 0.3,
+    });
+
+    // 1. Segmented Road Ribbons (leaving true open Air Spaces between road sections!)
+    for (const seg of layout.roadSegments) {
+      const segLen = seg.endS - seg.startS;
+      const steps = Math.max(40, Math.round(segLen / 5.5));
+      const positions: number[] = [];
+      const normals: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      const leftRailPts: THREE.Vector3[] = [];
+      const rightRailPts: THREE.Vector3[] = [];
+
+      for (let i = 0; i <= steps; i++) {
+        const s = seg.startS + (i / steps) * segLen;
+        const sample = sampleTrack(cfg, s);
+        const pL = sample.pos.clone().addScaledVector(sample.right, -halfW);
+        const pR = sample.pos.clone().addScaledVector(sample.right, halfW);
+
+        positions.push(pL.x, pL.y, pL.z, pR.x, pR.y, pR.z);
+        normals.push(sample.up.x, sample.up.y, sample.up.z, sample.up.x, sample.up.y, sample.up.z);
+        uvs.push(0, s * 0.08, 1, s * 0.08);
+
+        leftRailPts.push(pL.clone().add(new THREE.Vector3(0, 0.55, 0)));
+        rightRailPts.push(pR.clone().add(new THREE.Vector3(0, 0.55, 0)));
+
+        if (i < steps) {
+          const base = i * 2;
+          indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+        }
+      }
+
+      const roadGeo = new THREE.BufferGeometry();
+      roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      roadGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      roadGeo.setIndex(indices);
+
+      const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+      roadMesh.receiveShadow = true;
+      this.trackGroup.add(roadMesh);
+
+      const underMesh = new THREE.Mesh(roadGeo, underMat);
+      underMesh.position.y = -0.38;
+      this.trackGroup.add(underMesh);
+
+      // Glowing neon side rails along this road segment only
+      const railSteps = Math.max(32, Math.round(steps * 0.75));
+      const leftCurve = new THREE.CatmullRomCurve3(leftRailPts);
+      const rightCurve = new THREE.CatmullRomCurve3(rightRailPts);
+      this.trackGroup.add(new THREE.Mesh(new THREE.TubeGeometry(leftCurve, railSteps, 0.28, 6, false), railMat));
+      this.trackGroup.add(new THREE.Mesh(new THREE.TubeGeometry(rightCurve, railSteps, 0.28, 6, false), railMat));
+
+      // Glowing launch-edge threshold strip at the trailing end of the road
+      const endSample = sampleTrack(cfg, seg.endS - 0.6);
+      const endStrip = new THREE.Mesh(new THREE.BoxGeometry(cfg.roadWidth + 0.6, 0.42, 1.6), launchEdgeMat);
+      endStrip.position.copy(endSample.pos).add(new THREE.Vector3(0, 0.14, 0));
+      endStrip.lookAt(endStrip.position.clone().add(endSample.tangent));
+      this.trackGroup.add(endStrip);
+
+      // Glowing landing apron strip at the leading start of the road
+      const startSample = sampleTrack(cfg, seg.startS + 0.8);
+      const startStrip = new THREE.Mesh(new THREE.BoxGeometry(cfg.roadWidth + 0.6, 0.42, 1.8), landingEdgeMat);
+      startStrip.position.copy(startSample.pos).add(new THREE.Vector3(0, 0.14, 0));
+      startStrip.lookAt(startStrip.position.clone().add(startSample.tangent));
+      this.trackGroup.add(startStrip);
+    }
+
+    // 2. Speeding plates (road sections only)
+    const boostGeo = new THREE.PlaneGeometry(1, 1);
+    boostGeo.rotateX(-Math.PI / 2);
+    const boostMat = new THREE.MeshStandardMaterial({
+      color: 0xffd147,
+      emissive: 0xff7b2e,
+      emissiveIntensity: 2.6,
+      roughness: 0.2,
+    });
+    for (const b of layout.boosts) {
+      const sample = sampleTrack(cfg, b.s);
+      const mesh = new THREE.Mesh(boostGeo, boostMat);
+      mesh.scale.set(b.width, 1, b.length);
+      mesh.position.copy(sample.pos).addScaledVector(sample.right, b.lateral);
+      mesh.position.y += 0.14;
+      mesh.lookAt(mesh.position.clone().add(sample.tangent));
+      this.trackGroup.add(mesh);
+      this.boostMeshes.push(mesh);
+    }
+
+    // 3. Three Launch Ramps at the trailing edge of every road section
+    const rampDeckGeo = new THREE.BoxGeometry(1, 0.36, 1);
+    const rampTrimGeo = new THREE.BoxGeometry(0.14, 0.52, 1.02);
+    const rampMat = new THREE.MeshStandardMaterial({
+      color: 0x0e6b99,
+      emissive: 0x16c8e8,
+      emissiveIntensity: 0.78,
+      roughness: 0.28,
+      metalness: 0.6,
+    });
+    const rampTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xffc83d,
+      emissive: 0xff7b2e,
+      emissiveIntensity: 1.35,
+      roughness: 0.25,
+    });
+    for (const r of layout.ramps) {
+      const sample = sampleTrack(cfg, r.s);
+      const rampGroup = new THREE.Group();
+
+      const deck = new THREE.Mesh(rampDeckGeo, rampMat);
+      deck.scale.set(r.width, 1, r.length);
+      rampGroup.add(deck);
+
+      const leftTrim = new THREE.Mesh(rampTrimGeo, rampTrimMat);
+      leftTrim.scale.set(1, 1, r.length);
+      leftTrim.position.set(-r.width * 0.5, 0.1, 0);
+      rampGroup.add(leftTrim);
+
+      const rightTrim = new THREE.Mesh(rampTrimGeo, rampTrimMat);
+      rightTrim.scale.set(1, 1, r.length);
+      rightTrim.position.set(r.width * 0.5, 0.1, 0);
+      rampGroup.add(rightTrim);
+
+      rampGroup.position.copy(sample.pos).addScaledVector(sample.right, r.lateral);
+      rampGroup.position.y += r.height * 0.44;
+      rampGroup.lookAt(rampGroup.position.clone().add(sample.tangent));
+      rampGroup.rotateX(0.24); // angled upward toward the air zone!
+      this.trackGroup.add(rampGroup);
+    }
+
+    // 4. Huge glowing aerial flying rings — strictly in Air Zones!
+    const outerRingGeo = new THREE.TorusGeometry(6.4, 0.44, 14, 42);
+    const innerRingGeo = new THREE.TorusGeometry(5.65, 0.18, 10, 36);
+    const outerRingMat = new THREE.MeshStandardMaterial({
+      color: cfg.accentColor,
+      emissive: cfg.accentColor,
+      emissiveIntensity: 2.8,
+      roughness: 0.15,
+    });
+    const innerRingMat = new THREE.MeshStandardMaterial({
+      color: isPortal ? 0xffffff : 0xffd147,
+      emissive: isPortal ? 0xb8f2ff : 0xffb732,
+      emissiveIntensity: isPortal ? 2.1 : 2.6,
+      roughness: 0.15,
+    });
+    for (const ring of layout.rings) {
+      const sample = sampleTrack(cfg, ring.s);
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(outerRingGeo, outerRingMat));
+      g.add(new THREE.Mesh(innerRingGeo, innerRingMat));
+      g.position.copy(sample.pos).addScaledVector(sample.right, ring.lateral);
+      g.position.y += ring.altitude;
+      g.lookAt(g.position.clone().add(sample.tangent));
+      this.trackGroup.add(g);
+      this.ringMeshes.push(g);
+    }
+
+    // 5. Obstacles: Standing road barriers vs Floating sky mines/drones
+    const standBaseGeo = new THREE.CylinderGeometry(1.75, 2.05, 0.55, 8);
+    const standBaseMat = new THREE.MeshStandardMaterial({
+      color: 0x1c203d,
+      metalness: 0.72,
+      roughness: 0.3,
+    });
+    const standStripeGeo = new THREE.CylinderGeometry(1.82, 1.82, 0.16, 8);
+    const standStripeMat = new THREE.MeshStandardMaterial({
+      color: 0xff3b5c,
+      emissive: 0xff3b5c,
+      emissiveIntensity: 2.4,
+      roughness: 0.2,
+    });
+    const floatHaloGeo = new THREE.TorusGeometry(2.15, 0.14, 10, 28);
+    const floatHaloMat = new THREE.MeshStandardMaterial({
+      color: 0xff5522,
+      emissive: 0xff3ca6,
+      emissiveIntensity: 2.6,
+      roughness: 0.2,
+    });
+
+    for (const obs of layout.obstacles) {
+      const sample = sampleTrack(cfg, obs.s);
+      const holder = new THREE.Group();
+      holder.position.copy(sample.pos).addScaledVector(sample.right, obs.lateral);
+      holder.position.y += obs.altitude;
+      holder.lookAt(holder.position.clone().add(sample.tangent));
+
+      const m = models.obstacleScene.clone(true);
+      if (obs.kind === 'standing') {
+        // Planted firmly on the road with a neon hazard pedestal
+        const base = new THREE.Mesh(standBaseGeo, standBaseMat);
+        base.position.y = 0.28;
+        base.receiveShadow = true;
+        base.castShadow = true;
+        const stripe = new THREE.Mesh(standStripeGeo, standStripeMat);
+        stripe.position.y = 0.42;
+        m.position.y = 0.48;
+        holder.add(base, stripe, m);
+      } else {
+        // Floating aerial hazard with glowing plasma ring
+        const halo = new THREE.Mesh(floatHaloGeo, floatHaloMat);
+        halo.rotation.x = Math.PI / 2;
+        halo.position.y = 0.9;
+        holder.add(m, halo);
+        this.floatingObstacles.push({
+          root: holder,
+          baseY: holder.position.y,
+          phase: obs.id * 1.17,
+        });
+      }
+      this.trackGroup.add(holder);
+    }
+
+    // 6. Collectible coins
+    const coinGeo = new THREE.CylinderGeometry(0.95, 0.95, 0.24, 18);
+    coinGeo.rotateX(Math.PI / 2);
+    const coinMat = new THREE.MeshStandardMaterial({
+      color: 0xffd147,
+      emissive: 0xff9f1a,
+      emissiveIntensity: 1.5,
+      metalness: 0.85,
+      roughness: 0.18,
+    });
+    for (const c of layout.coins) {
+      const sample = sampleTrack(cfg, c.s);
+      const mesh = new THREE.Mesh(coinGeo, coinMat);
+      mesh.position.copy(sample.pos).addScaledVector(sample.right, c.lateral);
+      mesh.position.y += c.altitude;
+      this.trackGroup.add(mesh);
+      this.coinMeshes.push(mesh);
+    }
+
+    // 7. Start / Finish Holographic Arch at s = 0 (crossed every lap!)
+    const finSample = sampleTrack(cfg, 0);
+    const finishGroup = new THREE.Group();
+    finishGroup.position.copy(finSample.pos);
+    finishGroup.lookAt(finSample.pos.clone().add(finSample.tangent));
+    const hasCustomArena =
+      cfg.id === 'cyber' || cfg.id === 'pixel' || cfg.id === 'oasis' || cfg.id === 'portal';
+    const pillarGeo = new THREE.BoxGeometry(1.4, hasCustomArena ? 15.2 : 16, 1.4);
+    const pillarMat = new THREE.MeshStandardMaterial({
+      color: cfg.id === 'portal' ? 0x070b14 : hasCustomArena ? 0x162044 : 0xffffff,
+      emissive:
+        cfg.id === 'pixel'
+          ? 0x42ff9e
+          : cfg.id === 'oasis'
+            ? 0x58ffd6
+            : cfg.id === 'portal'
+              ? 0x38bdf8
+              : 0x2cf4ff,
+      emissiveIntensity: hasCustomArena ? 0.72 : 2.0,
+    });
+    const pLeft = new THREE.Mesh(pillarGeo, pillarMat);
+    pLeft.position.set(-halfW - 0.8, hasCustomArena ? 7.6 : 8, 0);
+    const pRight = new THREE.Mesh(pillarGeo, pillarMat);
+    pRight.position.set(halfW + 0.8, hasCustomArena ? 7.6 : 8, 0);
+    const bannerGeo = new THREE.BoxGeometry(cfg.roadWidth + 3.2, hasCustomArena ? 1.1 : 2.6, 1.2);
+    const bannerMat = new THREE.MeshStandardMaterial({
+      color: cfg.id === 'portal' ? 0xffffff : 0xffd147,
+      emissive:
+        cfg.id === 'pixel'
+          ? 0xff75c3
+          : cfg.id === 'oasis'
+            ? 0xffb84d
+            : cfg.id === 'portal'
+              ? 0x38bdf8
+              : 0xff3ca6,
+      emissiveIntensity: hasCustomArena ? 0.8 : 2.4,
+    });
+    const banner = new THREE.Mesh(bannerGeo, bannerMat);
+    banner.position.set(0, hasCustomArena ? 13.8 : 15.2, 0);
+
+    // Glowing start/finish stripe across the road surface
+    const lineGeo = new THREE.PlaneGeometry(cfg.roadWidth - 0.4, 2.6);
+    lineGeo.rotateX(-Math.PI / 2);
+    const lineMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: cfg.id === 'portal' ? 0x38bdf8 : 0xffd147,
+      emissiveIntensity: hasCustomArena ? 0.78 : 1.8,
+      roughness: 0.25,
+    });
+    const startLine = new THREE.Mesh(lineGeo, lineMat);
+    startLine.position.set(0, 0.12, 0);
+
+    finishGroup.add(pLeft, pRight, banner, startLine);
+    this.trackGroup.add(finishGroup);
+
+    // 8. Track-specific Environment Scenery
+    if (cfg.id === 'cyber') {
+      const cyberRes = buildCyberMegapolisScenery(layout, this.trackGroup);
+      this.animatedScenery.push(...cyberRes.animated);
+    } else if (cfg.id === 'pixel') {
+      const pixelRes = buildPixelValleyScenery(layout, this.trackGroup);
+      this.animatedScenery.push(...pixelRes.animated);
+      this.sceneryUpdaters.push(pixelRes.update);
+    } else if (cfg.id === 'oasis') {
+      const oasisRes = buildNeoOasisScenery(layout, this.trackGroup);
+      this.animatedScenery.push(...oasisRes.animated);
+      this.sceneryUpdaters.push(oasisRes.update);
+    } else if (cfg.id === 'portal') {
+      const portalRes = buildPortalHubScenery(layout, this.trackGroup);
+      this.animatedScenery.push(...portalRes.animated);
+      this.sceneryUpdaters.push(portalRes.update);
+    } else {
+      // Floating Sky Grandstands & Themed Islands flanking the closed loop
+      const islandRockMat = new THREE.MeshStandardMaterial({
+        color: 0x2a2444,
+        roughness: 0.85,
+        metalness: 0.15,
+      });
+      const islandTopMat = new THREE.MeshStandardMaterial({
+        color: cfg.islandColor,
+        roughness: 0.65,
+        metalness: 0.2,
+      });
+      const towerMat = new THREE.MeshStandardMaterial({
+        color: 0x1a1e3f,
+        emissive: cfg.railColor,
+        emissiveIntensity: 0.65,
+        roughness: 0.35,
+        metalness: 0.7,
+      });
+
+      const sceneryCount = 26;
+      for (let i = 0; i < sceneryCount; i++) {
+        const s = (i / sceneryCount) * cfg.length + 35;
+        const sample = sampleTrack(cfg, s);
+        const side = i % 2 === 0 ? 1 : -1;
+        const dist = halfW + 28 + (i % 3) * 16;
+
+        if (i % 4 === 0) {
+          const stand = models.grandstandScene.clone(true);
+          stand.position.copy(sample.pos).addScaledVector(sample.right, side * (halfW + 21));
+          stand.position.y += 4 + (i % 2) * 5;
+          stand.lookAt(sample.pos.clone().add(new THREE.Vector3(0, 4, 0)));
+          this.trackGroup.add(stand);
+        } else {
+          const isl = new THREE.Group();
+          const rad = 11 + (i % 4) * 4;
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(rad, rad * 1.45, 7), islandRockMat);
+          cone.rotation.x = Math.PI;
+          cone.position.y = -rad * 0.72;
+          const cap = new THREE.Mesh(new THREE.CylinderGeometry(rad * 1.05, rad * 0.92, 2.4, 7), islandTopMat);
+          cap.position.y = 1.2;
+          isl.add(cone, cap);
+
+          if (cfg.id === 'portal') {
+            for (let b = 0; b < 3; b++) {
+              const h = 8 + ((i + b) % 4) * 5;
+              const tower = new THREE.Mesh(new THREE.BoxGeometry(3.5, h, 3.5), towerMat);
+              tower.position.set((b - 1) * 4.5, 2.2 + h * 0.5, (b % 2) * 3 - 1.5);
+              isl.add(tower);
+            }
+          } else {
+            for (let b = 0; b < 3; b++) {
+              const h = 5 + ((i + b) % 3) * 2.5;
+              const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(h * 0.45, 0), towerMat);
+              crystal.position.set((b - 1) * 4.5, 2.8 + h * 0.3, (b % 2) * 3 - 1.5);
+              isl.add(crystal);
+            }
+          }
+
+          isl.position.copy(sample.pos).addScaledVector(sample.right, side * dist);
+          isl.position.y += ((i % 3) - 1) * 8 - 4;
+          this.trackGroup.add(isl);
+        }
+      }
+    }
+  }
+
+  resetCoinsVisual(): void {
+    for (const c of this.coinMeshes) {
+      c.visible = true;
+    }
+  }
+
+  setBaseFogDensity(density: number): void {
+    this.baseFogDensity = density;
+    if (this.currentTrackConfig) {
+      const preset = getTrackAtmosphere(this.currentTrackConfig.id, this.resolvedTimeOfDay);
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.density = this.baseFogDensity * preset.fogDensityScale;
+      }
+    } else if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.density = density;
+    }
+  }
+
+  setTimeOfDay(mode: TimeOfDayMode): void {
+    this.timeOfDayMode = mode;
+    this.resolvedTimeOfDay = resolveTimeOfDay(mode);
+    if (this.currentTrackConfig) {
+      this.applyTrackTheme(this.currentTrackConfig);
+    }
+  }
+
+  getResolvedTimeOfDay(): ResolvedTimeOfDay {
+    return this.resolvedTimeOfDay;
+  }
+
+  /**
+   * When in 'default' (real-time UTC) mode, checks if the UTC hour bucket
+   * has transitioned and re-applies atmosphere colors/lighting if needed.
+   */
+  syncRealTimeAtmosphere(): boolean {
+    if (this.timeOfDayMode !== 'default') return false;
+    const next = resolveTimeOfDay('default');
+    if (next === this.resolvedTimeOfDay) return false;
+    this.resolvedTimeOfDay = next;
+    if (this.currentTrackConfig) {
+      this.applyTrackTheme(this.currentTrackConfig);
+    }
+    return true;
+  }
+
+  refreshPlasmaLanguage(lang: LanguageCode): void {
+    updateCyberPlasmaLogoLanguage(lang);
+    updatePixelPlasmaLogoLanguage(lang);
+    updateOasisPlasmaLogoLanguage(lang);
+    updatePortalPlasmaLogoLanguage(lang);
+  }
+
+  applyTrackTheme(cfg: TrackConfig): void {
+    this.currentTrackConfig = cfg;
+    this.resolvedTimeOfDay = resolveTimeOfDay(this.timeOfDayMode);
+    const preset = getTrackAtmosphere(cfg.id, this.resolvedTimeOfDay);
+    const isPortal = cfg.id === 'portal';
+
+    this.skyUniforms.uTopColor.value.setHex(preset.skyTop);
+    this.skyUniforms.uMidColor.value.setHex(preset.skyMid);
+    this.skyUniforms.uHorizonColor.value.setHex(preset.skyHorizon);
+    this.skyUniforms.uPortalMode.value = isPortal ? 1.0 : 0.0;
+    this.skyUniforms.uSunDir.value.set(preset.sunDir[0], preset.sunDir[1], preset.sunDir[2]).normalize();
+    this.skyUniforms.uSunHaloColor.value.setHex(preset.sunHaloColor);
+    this.skyUniforms.uSunDiscColor.value.setHex(preset.sunDiscColor);
+    this.skyUniforms.uSunGlowScale.value = preset.sunGlowScale;
+    this.skyUniforms.uCloudColor.value.setHex(preset.cloudColor);
+    this.skyUniforms.uCloudOpacity.value = preset.cloudOpacity;
+    this.skyUniforms.uStarIntensity.value = preset.starIntensity;
+
+    this.hemiLight.color.setHex(preset.hemiSky);
+    this.hemiLight.groundColor.setHex(preset.hemiGround);
+    this.hemiLight.intensity = preset.hemiIntensity;
+
+    this.sunLight.color.setHex(preset.sunColor);
+    this.sunLight.intensity = preset.sunIntensity;
+    this.sunLightOffset
+      .set(preset.sunDir[0], Math.max(0.58, preset.sunDir[1]), preset.sunDir[2])
+      .normalize()
+      .multiplyScalar(76);
+    this.sunLight.position.copy(this.sunLightOffset);
+
+    this.bloomPass.strength = preset.bloomStrength;
+    this.renderer.toneMappingExposure = preset.exposure;
+
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.setHex(preset.fogColor);
+      this.scene.fog.density = this.baseFogDensity * preset.fogDensityScale;
+    }
+  }
+
+  spawnSparks(pos: THREE.Vector3, colorHex: number, count = 22): void {
+    const positions = new Float32Array(count * 3);
+    const velocities = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = pos.x;
+      positions[i * 3 + 1] = pos.y + 0.8;
+      positions[i * 3 + 2] = pos.z;
+      velocities[i * 3] = (Math.random() - 0.5) * 16;
+      velocities[i * 3 + 1] = 3 + Math.random() * 10;
+      velocities[i * 3 + 2] = (Math.random() - 0.5) * 16;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: colorHex,
+      size: 0.45,
+      transparent: true,
+      opacity: 1,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const points = new THREE.Points(geo, mat);
+    this.dynamicGroup.add(points);
+    this.sparks.push({ points, velocities, life: 0.65, maxLife: 0.65 });
+  }
+
+  spawnDetachedPart(part: THREE.Object3D): void {
+    const worldPos = new THREE.Vector3();
+    const worldQuat = new THREE.Quaternion();
+    part.getWorldPosition(worldPos);
+    part.getWorldQuaternion(worldQuat);
+
+    const copy = part.clone(true);
+    copy.position.copy(worldPos);
+    copy.quaternion.copy(worldQuat);
+    copy.visible = true;
+    this.dynamicGroup.add(copy);
+
+    this.debris.push({
+      mesh: copy,
+      vel: new THREE.Vector3((Math.random() - 0.5) * 12, 6 + Math.random() * 6, (Math.random() - 0.5) * 8),
+      angVel: new THREE.Vector3((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9),
+      life: 2.2,
+    });
+  }
+
+  updateEffects(dt: number, elapsed: number): void {
+    this.skyUniforms.uTime.value = elapsed;
+    this.skyMesh.position.copy(this.camera.position);
+
+    // Spin coins, pulse aerial rings, and bob floating air obstacles
+    for (let i = 0; i < this.coinMeshes.length; i++) {
+      const c = this.coinMeshes[i];
+      if (c.visible) {
+        c.rotation.y += dt * 3.2;
+      }
+    }
+    for (let i = 0; i < this.ringMeshes.length; i++) {
+      this.ringMeshes[i].rotation.z += dt * 0.9;
+    }
+    for (let i = 0; i < this.floatingObstacles.length; i++) {
+      const f = this.floatingObstacles[i];
+      f.root.position.y = f.baseY + Math.sin(elapsed * 2.4 + f.phase) * 0.65;
+      f.root.rotation.y += dt * 0.85;
+    }
+    for (let i = 0; i < this.animatedScenery.length; i++) {
+      const a = this.animatedScenery[i];
+      a.obj.rotation.y += dt * a.rotSpeedY;
+      if (a.rotSpeedX !== 0) a.obj.rotation.x += dt * a.rotSpeedX;
+      if (a.bobAmp !== 0) {
+        a.obj.position.y = a.baseY + Math.sin(elapsed * 1.8 + a.phase) * a.bobAmp;
+      }
+    }
+    for (let i = 0; i < this.sceneryUpdaters.length; i++) {
+      this.sceneryUpdaters[i](dt, elapsed);
+    }
+
+    // Update tumbling detached kart debris
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const d = this.debris[i];
+      d.life -= dt;
+      d.vel.y -= 20 * dt;
+      d.mesh.position.addScaledVector(d.vel, dt);
+      d.mesh.rotation.x += d.angVel.x * dt;
+      d.mesh.rotation.y += d.angVel.y * dt;
+      d.mesh.rotation.z += d.angVel.z * dt;
+      if (d.life <= 0) {
+        this.dynamicGroup.remove(d.mesh);
+        this.debris.splice(i, 1);
+      }
+    }
+
+    // Update spark bursts
+    for (let i = this.sparks.length - 1; i >= 0; i--) {
+      const s = this.sparks[i];
+      s.life -= dt;
+      const attr = s.points.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let j = 0; j < arr.length; j += 3) {
+        s.velocities[j + 1] -= 18 * dt;
+        arr[j] += s.velocities[j] * dt;
+        arr[j + 1] += s.velocities[j + 1] * dt;
+        arr[j + 2] += s.velocities[j + 2] * dt;
+      }
+      attr.needsUpdate = true;
+      const mat = s.points.material as THREE.PointsMaterial;
+      mat.opacity = Math.max(0, s.life / s.maxLife);
+      if (s.life <= 0) {
+        this.dynamicGroup.remove(s.points);
+        s.points.geometry.dispose();
+        mat.dispose();
+        this.sparks.splice(i, 1);
+      }
+    }
+  }
+
+  clearTrackScene(): void {
+    this.trackGroup.clear();
+    this.dynamicGroup.clear();
+    this.coinMeshes = [];
+    this.ringMeshes = [];
+    this.boostMeshes = [];
+    this.floatingObstacles = [];
+    this.animatedScenery = [];
+    this.sceneryUpdaters = [];
+    this.debris = [];
+    this.sparks = [];
+  }
+
+  render(): void {
+    this.composer.render();
+  }
+
+  dispose(): void {
+    window.removeEventListener('resize', this.resizeHandler);
+  }
+}

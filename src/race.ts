@@ -50,6 +50,11 @@ export interface Racer {
 export interface RaceCallbacks {
   onCountdown: (label: string) => void;
   onBanner: (text: string) => void;
+  onHideTrackBanner: () => void;
+  onIntroComplete: () => void;
+  onFinishCinematicStart: (result: RaceResult) => void;
+  onShowFinishBanner: (victory: boolean) => void;
+  onConfettiBurst: () => void;
   onFinish: (result: RaceResult) => void;
 }
 
@@ -61,12 +66,26 @@ const RACER_DEFS = [
   { nameRu: 'Астра-9', paint: 0xb34dff, glow: 0xff9100 },
 ];
 
+const STARTING_GRID_LATERALS = [0, -6.8, -3.4, 3.4, 6.8];
+const STARTING_GRID_S = -10.5;
+const INTRO_DURATION = 5.4;
+const FINISH_CINEMATIC_DURATION = 4.0;
+
+function smootherstep01(x: number): number {
+  const c = Math.max(0, Math.min(1, x));
+  return c * c * c * (c * (c * 6 - 15) + 10);
+}
+
 export class RaceSimulation {
   public layout: TrackLayout | null = null;
   public racers: Racer[] = [];
-  public countdownTimer = 3.4;
+  public introActive = false;
+  public introTimer = 0;
+  public countdownTimer = 3.3;
   public raceStarted = false;
   public raceFinished = false;
+  public finishCinematicActive = false;
+  public finishCinematicTimer = 0;
   public raceTime = 0;
   public coinsCollected = 0;
   public lastCountdownStep = 4;
@@ -77,6 +96,11 @@ export class RaceSimulation {
   private upgrades: UpgradeLevels = { speed: 1, flight: 1, armor: 1 };
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
+  private introBannerHidden = false;
+  private winnerRacerIndex = 0;
+  private pendingResult: RaceResult | null = null;
+  private finishBannerShown = false;
+  private confettiBurstStage = 0;
 
   constructor(world: WorldRenderer, audio: GameAudio, callbacks: RaceCallbacks) {
     this.world = world;
@@ -90,10 +114,19 @@ export class RaceSimulation {
     this.world.buildTrackScene(this.layout);
 
     this.racers = [];
+    this.introActive = true;
+    this.introTimer = 0;
+    this.introBannerHidden = false;
     this.countdownTimer = 3.3;
     this.lastCountdownStep = 4;
     this.raceStarted = false;
     this.raceFinished = false;
+    this.finishCinematicActive = false;
+    this.finishCinematicTimer = 0;
+    this.winnerRacerIndex = 0;
+    this.pendingResult = null;
+    this.finishBannerShown = false;
+    this.confettiBurstStage = 0;
     this.raceTime = 0;
     this.coinsCollected = 0;
 
@@ -106,9 +139,7 @@ export class RaceSimulation {
       this.world.dynamicGroup.add(visual.root);
 
       const isPlayer = i === 0;
-      const startLat = (i - 2) * 3.4;
-      // Place starting grid slightly behind the s=0 Start/Finish Arch so it frames the opening sightline!
-      const startS = isPlayer ? -20 : -16 + (i % 2 === 0 ? 2.5 : 5.0);
+      const startLat = STARTING_GRID_LATERALS[i] ?? (i - 2) * 3.4;
 
       const racer: Racer = {
         index: i,
@@ -117,9 +148,9 @@ export class RaceSimulation {
         paintColor: def.paint,
         glowColor: def.glow,
         visual,
-        s: startS,
+        s: STARTING_GRID_S,
         lap: 1,
-        lateral: isPlayer ? 0 : startLat,
+        lateral: startLat,
         altitude: 0,
         speed: 0,
         vy: 0,
@@ -143,15 +174,8 @@ export class RaceSimulation {
       this.syncRacerTransform(racer, 0);
     }
 
-    // Position chase camera cleanly behind player
-    const p = this.getPlayer();
-    if (p) {
-      const sample = sampleTrack(this.layout.config, p.s);
-      this.camPos.copy(sample.pos).addScaledVector(sample.tangent, -10.5).add(new THREE.Vector3(0, 4.6, 0));
-      this.camLook.copy(sample.pos).addScaledVector(sample.tangent, 16).add(new THREE.Vector3(0, 1.5, 0));
-      this.world.camera.position.copy(this.camPos);
-      this.world.camera.lookAt(this.camLook);
-    }
+    // Frame the opening shot of the Start Cinematic immediately so the fade-out unveils it cleanly
+    this.updateIntroCamera(0, 0);
   }
 
   getPlayer(): Racer | null {
@@ -192,6 +216,153 @@ export class RaceSimulation {
     return this.getRacerProgress(p);
   }
 
+  private trackPoint(s: number, lateral: number, altitude: number): THREE.Vector3 {
+    if (!this.layout) return new THREE.Vector3();
+    const sample = sampleTrack(this.layout.config, s);
+    return sample.pos
+      .clone()
+      .addScaledVector(sample.right, lateral)
+      .add(new THREE.Vector3(0, altitude, 0));
+  }
+
+  private updateIntroCamera(tSec: number, elapsed: number): void {
+    if (!this.layout) return;
+    const player = this.getPlayer();
+    if (!player) return;
+
+    const shot1End = 2.3;
+    const blendEnd = 2.75;
+    const shot2End = 4.4;
+
+    // Shot 1 endpoints: Low-angle top-to-bottom sweep of plasma screens -> start strip -> row of karts
+    const s1CamStart = this.trackPoint(22.0, 0, 3.1);
+    const s1CamEnd = this.trackPoint(8.5, -4.4, 2.0);
+    const s1LookTop = this.trackPoint(0, 0, 17.6);
+    const s1LookMid = this.trackPoint(0, 0, 1.2);
+    const s1LookBot = this.trackPoint(STARTING_GRID_S, -2.6, 1.15);
+
+    // Shot 2 endpoints: Smooth left-to-right pan across the row of 5 karts behind the start strip
+    const s2CamLeft = this.trackPoint(-3.2, -8.6, 1.75);
+    const s2CamRight = this.trackPoint(-3.2, 8.6, 1.75);
+    const s2LookLeft = this.trackPoint(STARTING_GRID_S, -6.8, 1.12);
+    const s2LookRight = this.trackPoint(STARTING_GRID_S, 6.8, 1.12);
+
+    // Shot 3 target: Standard gameplay chase camera behind player
+    const pSample = sampleTrack(this.layout.config, player.s);
+    const pPos = player.visual.root.position;
+    const chasePos = pPos
+      .clone()
+      .addScaledVector(pSample.tangent, -9.6)
+      .add(new THREE.Vector3(0, 4.1, 0));
+    const chaseLook = pPos
+      .clone()
+      .addScaledVector(pSample.tangent, 18)
+      .add(new THREE.Vector3(0, 1.4, 0));
+
+    if (tSec <= shot1End) {
+      const u = smootherstep01(tSec / shot1End);
+      this.camPos.lerpVectors(s1CamStart, s1CamEnd, u);
+      // Quadratic Bézier on lookAt so it sweeps cleanly top (plasma screens) -> mid (start strip) -> bottom (row of karts)
+      const inv = 1 - u;
+      this.camLook
+        .set(0, 0, 0)
+        .addScaledVector(s1LookTop, inv * inv)
+        .addScaledVector(s1LookMid, 2 * inv * u)
+        .addScaledVector(s1LookBot, u * u);
+    } else if (tSec <= blendEnd) {
+      const u = smootherstep01((tSec - shot1End) / (blendEnd - shot1End));
+      this.camPos.lerpVectors(s1CamEnd, s2CamLeft, u);
+      this.camLook.lerpVectors(s1LookBot, s2LookLeft, u);
+    } else if (tSec <= shot2End) {
+      const u = smootherstep01((tSec - blendEnd) / (shot2End - blendEnd));
+      this.camPos.lerpVectors(s2CamLeft, s2CamRight, u);
+      this.camLook.lerpVectors(s2LookLeft, s2LookRight, u);
+    } else {
+      const u = smootherstep01((tSec - shot2End) / (INTRO_DURATION - shot2End));
+      const inv = 1 - u;
+      const arcCtrl = this.trackPoint(STARTING_GRID_S - 2.5, 11.5, 3.8);
+      this.camPos
+        .set(0, 0, 0)
+        .addScaledVector(s2CamRight, inv * inv)
+        .addScaledVector(arcCtrl, 2 * inv * u)
+        .addScaledVector(chasePos, u * u);
+      this.camLook.lerpVectors(s2LookRight, chaseLook, u);
+    }
+
+    if (Math.abs(this.world.camera.fov - 62) > 0.05) {
+      this.world.camera.fov = 62;
+      this.world.camera.updateProjectionMatrix();
+    }
+
+    this.world.camera.position.copy(this.camPos);
+    this.world.camera.lookAt(this.camLook);
+
+    this.world.sunLight.position.set(
+      pPos.x + this.world.sunLightOffset.x,
+      pPos.y + this.world.sunLightOffset.y,
+      pPos.z + this.world.sunLightOffset.z,
+    );
+    this.world.sunLight.target.position.copy(pPos);
+    this.world.sunLight.target.updateMatrixWorld();
+    this.world.updateEffects(0.016, elapsed);
+  }
+
+  /**
+   * Deterministic helper used for verification/testing to immediately finish the race
+   * as either 1st place (victory=true) or 2nd place (victory=false).
+   */
+  forceFinishForTest(victory = true): void {
+    if (!this.layout || this.racers.length === 0) return;
+    const finishTotalS = this.getTotalRaceLength();
+    this.introActive = false;
+    this.raceStarted = true;
+    this.raceFinished = false;
+    this.finishCinematicActive = false;
+    this.raceTime = 62.4;
+
+    const player = this.racers[0];
+    if (victory) {
+      player.s = finishTotalS + 2;
+      player.lap = this.layout.config.laps;
+      player.speed = 48;
+      player.isFlying = false;
+      player.altitude = 0;
+      player.lateral = 0;
+      player.finished = true;
+      player.finishTime = this.raceTime;
+      for (let i = 1; i < this.racers.length; i++) {
+        this.racers[i].s = finishTotalS - i * 18;
+        this.racers[i].speed = 44;
+        this.racers[i].finished = false;
+        this.syncRacerTransform(this.racers[i], this.raceTime);
+      }
+    } else {
+      const aiWinner = this.racers[1];
+      aiWinner.s = finishTotalS + 14;
+      aiWinner.lap = this.layout.config.laps;
+      aiWinner.speed = 46;
+      aiWinner.isFlying = false;
+      aiWinner.altitude = 0;
+      aiWinner.lateral = 0;
+      aiWinner.finished = true;
+      aiWinner.finishTime = this.raceTime - 1.4;
+      this.syncRacerTransform(aiWinner, this.raceTime);
+
+      player.s = finishTotalS + 2;
+      player.lap = this.layout.config.laps;
+      player.speed = 44;
+      player.isFlying = false;
+      player.altitude = 0;
+      player.lateral = -2.2;
+      player.finished = true;
+      player.finishTime = this.raceTime;
+    }
+    this.syncRacerTransform(player, this.raceTime);
+    this.callbacks.onIntroComplete();
+    this.callbacks.onCountdown('');
+    this.completePlayerRace();
+  }
+
   step(dt: number, steerInput: number, elapsed: number): void {
     if (!this.layout) return;
     const cfg = this.layout.config;
@@ -199,7 +370,26 @@ export class RaceSimulation {
     const totalLaps = cfg.laps || TOTAL_LAPS;
     const finishTotalS = loopLen * totalLaps;
 
-    // 1. Countdown phase: 3... 2... 1... СТАРТ!
+    // 0. Start Cinematic phase: track intro sweep -> left-to-right grid pan -> chase camera
+    if (this.introActive) {
+      this.introTimer += dt;
+      for (const r of this.racers) {
+        this.syncRacerTransform(r, elapsed);
+      }
+      this.updateIntroCamera(this.introTimer, elapsed);
+      this.audio.updateEngine(true, 0.08, false, false);
+      if (!this.introBannerHidden && this.introTimer >= 4.4) {
+        this.introBannerHidden = true;
+        this.callbacks.onHideTrackBanner();
+      }
+      if (this.introTimer >= INTRO_DURATION) {
+        this.introActive = false;
+        this.callbacks.onIntroComplete();
+      }
+      return;
+    }
+
+    // 1. Countdown phase: 3... 2... 1... GO!
     if (!this.raceStarted) {
       this.countdownTimer -= dt;
       const stepNum = Math.ceil(this.countdownTimer);
@@ -218,20 +408,61 @@ export class RaceSimulation {
         this.syncRacerTransform(r, elapsed);
       }
       this.updateCamera(dt, elapsed);
-      this.audio.updateEngine(true, 0.12, false, false);
+      this.audio.updateEngine(true, 0.14, false, false);
       return;
     }
 
+    // 1B. Finish Cinematic phase: dramatic slowdown, winner camera focus, dual-side confetti, VICTORY/DEFEAT banner
+    let simDt = dt;
+    if (this.finishCinematicActive) {
+      this.finishCinematicTimer += dt;
+      const slowT = Math.min(1, this.finishCinematicTimer / 1.4);
+      const slowMo = 0.52 - 0.32 * smootherstep01(slowT);
+      simDt = dt * slowMo;
+
+      const winner = this.racers[this.winnerRacerIndex] ?? this.getPlayer();
+      if (winner) {
+        if (this.confettiBurstStage === 0 && this.finishCinematicTimer >= 0.05) {
+          this.confettiBurstStage = 1;
+          const wSample = sampleTrack(cfg, winner.s);
+          this.world.spawnVictoryConfetti(winner.visual.root.position, wSample.right, cfg.roadWidth * 0.5);
+          this.callbacks.onConfettiBurst();
+        } else if (this.confettiBurstStage === 1 && this.finishCinematicTimer >= 0.95) {
+          this.confettiBurstStage = 2;
+          const wSample = sampleTrack(cfg, winner.s);
+          this.world.spawnVictoryConfetti(winner.visual.root.position, wSample.right, cfg.roadWidth * 0.5);
+          this.callbacks.onConfettiBurst();
+        } else if (this.confettiBurstStage === 2 && this.finishCinematicTimer >= 1.95) {
+          this.confettiBurstStage = 3;
+          const wSample = sampleTrack(cfg, winner.s);
+          this.world.spawnVictoryConfetti(winner.visual.root.position, wSample.right, cfg.roadWidth * 0.5);
+          this.callbacks.onConfettiBurst();
+        }
+      }
+
+      if (!this.finishBannerShown && this.finishCinematicTimer >= 0.55 && this.pendingResult) {
+        this.finishBannerShown = true;
+        this.callbacks.onShowFinishBanner(this.pendingResult.victory);
+      }
+
+      if (this.finishCinematicTimer >= FINISH_CINEMATIC_DURATION && this.pendingResult) {
+        const finalRes = this.pendingResult;
+        this.finishCinematicActive = false;
+        this.pendingResult = null;
+        this.callbacks.onFinish(finalRes);
+      }
+    }
+
     if (!this.raceFinished) {
-      this.raceTime += dt;
+      this.raceTime += simDt;
     }
 
     // Tick obstacle hit cooldowns & ring player cooldowns
     for (const obs of this.layout.obstacles) {
-      if (obs.hitCooldown > 0) obs.hitCooldown = Math.max(0, obs.hitCooldown - dt);
+      if (obs.hitCooldown > 0) obs.hitCooldown = Math.max(0, obs.hitCooldown - simDt);
     }
     for (const ring of this.layout.rings) {
-      if (ring.playerCooldown > 0) ring.playerCooldown = Math.max(0, ring.playerCooldown - dt);
+      if (ring.playerCooldown > 0) ring.playerCooldown = Math.max(0, ring.playerCooldown - simDt);
     }
 
     const halfW = cfg.roadWidth * 0.5;
@@ -239,31 +470,38 @@ export class RaceSimulation {
 
     // 2. Step each of the 5 racers
     for (const r of this.racers) {
-      if (r.invulnTimer > 0) r.invulnTimer = Math.max(0, r.invulnTimer - dt);
-      if (r.boostTimer > 0) r.boostTimer = Math.max(0, r.boostTimer - dt);
+      if (r.invulnTimer > 0) r.invulnTimer = Math.max(0, r.invulnTimer - simDt);
+      if (r.boostTimer > 0) r.boostTimer = Math.max(0, r.boostTimer - simDt);
 
       let steer = 0;
-      if (r.isPlayer) {
+      if (this.finishCinematicActive) {
+        // Gently center karts as they dramatically decelerate
+        steer = Math.max(-0.5, Math.min(0.5, -r.lateral * 0.12));
+      } else if (r.isPlayer) {
         steer = this.raceFinished ? 0 : steerInput;
       } else {
-        steer = this.computeAiSteer(r, dt);
+        steer = this.computeAiSteer(r, simDt);
       }
-      r.steerSmooth += (steer - r.steerSmooth) * Math.min(1, dt * 10);
+      r.steerSmooth += (steer - r.steerSmooth) * Math.min(1, simDt * 10);
 
-      // Speed acceleration & boost plates
+      // Speed acceleration & boost plates (dramatic deceleration during finish cinematic)
       const baseMax = r.isPlayer ? playerBaseMax : 44.5 * r.aiSkill;
       const boostBonus = r.boostTimer > 0 ? 22 + (r.isPlayer ? (this.upgrades.speed - 1) * 2.0 : 0) : 0;
       const flyBonus = r.isFlying ? 7.0 : 0;
-      const targetSpeed = r.finished ? 22 : baseMax + boostBonus + flyBonus;
-      const accel = r.boostTimer > 0 ? 52 : 24;
-      r.speed += (targetSpeed - r.speed) * Math.min(1, dt * (accel / 28));
+      const targetSpeed = this.finishCinematicActive
+        ? 2.8
+        : r.finished
+          ? 22
+          : baseMax + boostBonus + flyBonus;
+      const accelRate = this.finishCinematicActive ? dt * 2.4 : simDt * ((r.boostTimer > 0 ? 52 : 24) / 28);
+      r.speed += (targetSpeed - r.speed) * Math.min(1, accelRate);
 
       // Forward advance along closed loop
-      r.s += r.speed * dt;
+      r.s += r.speed * simDt;
 
       // Lateral steering
       const steerSpeed = r.isFlying ? 16.0 : 17.5;
-      r.lateral += r.steerSmooth * steerSpeed * dt;
+      r.lateral += r.steerSmooth * steerSpeed * simDt;
 
       const maxLat = r.isFlying ? halfW + 4.5 : halfW + 1.8;
       if (Math.abs(r.lateral) > maxLat) {
@@ -290,26 +528,26 @@ export class RaceSimulation {
         if (inAirZone || launchingIntoAir) {
           // Inside an Air Space: drain flight power unless refreshed by aerial rings
           if (inAirZone) {
-            r.flightPower = Math.max(0, r.flightPower - dt);
+            r.flightPower = Math.max(0, r.flightPower - simDt);
           }
           if (r.flightPower > 0) {
             const targetAlt = 8.2;
             const lift = (targetAlt - r.altitude) * 1.55;
-            r.vy += (lift - r.vy * 1.85) * dt;
+            r.vy += (lift - r.vy * 1.85) * simDt;
           } else {
             // Out of flight power -> descend into the sky gap!
-            r.vy -= 6.8 * dt;
+            r.vy -= 6.8 * simDt;
             r.vy = Math.max(r.vy, -9.0);
           }
         } else {
           // Back over a road section -> smooth automatic landing glide onto the road!
           const targetAlt = -0.4;
           const pull = (targetAlt - r.altitude) * 2.1;
-          r.vy += (pull - r.vy * 2.2) * dt;
-          if (r.vy > -2.5) r.vy = Math.max(-5.5, r.vy - 4.5 * dt);
+          r.vy += (pull - r.vy * 2.2) * simDt;
+          if (r.vy > -2.5) r.vy = Math.max(-5.5, r.vy - 4.5 * simDt);
         }
 
-        r.altitude += r.vy * dt;
+        r.altitude += r.vy * simDt;
 
         // Touchdown back onto road surface
         if (r.altitude <= 0 && overRoad && !launchingIntoAir) {
@@ -324,20 +562,22 @@ export class RaceSimulation {
       } else {
         // On road hover / edge or gap sky-fall check
         if (!overRoad) {
-          r.vy -= 17 * dt;
-          r.altitude += r.vy * dt;
+          r.vy -= 17 * simDt;
+          r.altitude += r.vy * simDt;
           if (r.altitude < -12) {
             this.respawnRacer(r, false);
           }
         } else {
           r.altitude = 0;
           r.vy = 0;
-          r.flightPower = Math.min(r.maxFlightPower, r.flightPower + dt * 3.0);
+          r.flightPower = Math.min(r.maxFlightPower, r.flightPower + simDt * 3.0);
         }
       }
 
       // ===== TRACK INTERACTIONS =====
-      this.checkTrackTriggers(r, lapS, loopLen);
+      if (!this.finishCinematicActive) {
+        this.checkTrackTriggers(r, lapS, loopLen);
+      }
 
       // ===== LAP & FINISH LINE CHECK =====
       if (!r.finished) {
@@ -658,6 +898,22 @@ export class RaceSimulation {
     }
   }
 
+  private getWinningRacer(): Racer {
+    const player = this.getPlayer()!;
+    let winner = player;
+    for (const r of this.racers) {
+      if (r.index === winner.index) continue;
+      if (r.finished && !winner.finished) {
+        winner = r;
+      } else if (r.finished && winner.finished) {
+        if (r.finishTime < winner.finishTime) winner = r;
+      } else if (!r.finished && !winner.finished && r.s > winner.s) {
+        winner = r;
+      }
+    }
+    return winner;
+  }
+
   private completePlayerRace(): void {
     if (!this.layout) return;
     this.raceFinished = true;
@@ -669,8 +925,10 @@ export class RaceSimulation {
     const damagePenalty = player.damageCount * 40;
     const totalScore = Math.max(100, placeBonus + coinScore + (victory ? 500 : 0) - damagePenalty);
 
-    this.audio.playSfx(victory ? 'victory' : 'defeat', 0.95);
-    this.callbacks.onFinish({
+    const winner = victory ? player : this.getWinningRacer();
+    this.winnerRacerIndex = winner.index;
+
+    const result: RaceResult = {
       trackId: this.layout.config.id,
       place,
       victory,
@@ -678,7 +936,16 @@ export class RaceSimulation {
       damageCount: player.damageCount,
       totalScore,
       raceTimeSec: this.raceTime,
-    });
+    };
+
+    this.pendingResult = result;
+    this.finishCinematicActive = true;
+    this.finishCinematicTimer = 0;
+    this.finishBannerShown = false;
+    this.confettiBurstStage = 0;
+
+    this.audio.playSfx(victory ? 'victory' : 'defeat', 0.95);
+    this.callbacks.onFinishCinematicStart(result);
   }
 
   private syncRacerTransform(r: Racer, elapsed: number): void {
@@ -703,7 +970,7 @@ export class RaceSimulation {
 
     // Dynamic twin jet thruster flames
     const flameScale =
-      0.65 + (r.speed / 55) * 0.85 + (r.boostTimer > 0 ? 0.95 : 0) + Math.sin(elapsed * 40 + r.index) * 0.14;
+      0.5 + (r.speed / 55) * 0.85 + (r.boostTimer > 0 ? 0.95 : 0) + Math.sin(elapsed * 40 + r.index) * 0.12;
     const fCol = r.boostTimer > 0 ? 0x2cf4ff : r.isFlying ? 0xff3ca6 : 0xff7b2e;
     r.visual.flameLeft.scale.set(1, 1, flameScale);
     r.visual.flameRight.scale.set(1, 1, flameScale);
@@ -715,6 +982,46 @@ export class RaceSimulation {
     if (!this.layout) return;
     const player = this.getPlayer();
     if (!player) return;
+
+    if (this.finishCinematicActive || this.raceFinished) {
+      const winner = this.racers[this.winnerRacerIndex] ?? player;
+      const wSample = sampleTrack(this.layout.config, winner.s);
+      const wPos = winner.visual.root.position;
+
+      // Turn camera smoothly to frame the winning kart from a heroic front-three-quarter angle
+      const orbitT = smootherstep01(Math.min(1, this.finishCinematicTimer / 3.6));
+      const orbitAngle = 0.62 - 1.15 * orbitT;
+      const radius = 8.4;
+      const desiredPos = wPos
+        .clone()
+        .addScaledVector(wSample.tangent, Math.cos(orbitAngle) * radius)
+        .addScaledVector(wSample.right, Math.sin(orbitAngle) * radius)
+        .add(new THREE.Vector3(0, 2.35, 0));
+
+      const desiredLook = wPos.clone().add(new THREE.Vector3(0, 1.05, 0));
+      const smooth = 1 - Math.exp(-dt * 4.8);
+      this.camPos.lerp(desiredPos, smooth);
+      this.camLook.lerp(desiredLook, smooth);
+
+      const targetFov = 54;
+      if (Math.abs(this.world.camera.fov - targetFov) > 0.05) {
+        this.world.camera.fov += (targetFov - this.world.camera.fov) * Math.min(1, dt * 4);
+        this.world.camera.updateProjectionMatrix();
+      }
+
+      this.world.camera.position.copy(this.camPos);
+      this.world.camera.lookAt(this.camLook);
+
+      this.world.sunLight.position.set(
+        wPos.x + this.world.sunLightOffset.x,
+        wPos.y + this.world.sunLightOffset.y,
+        wPos.z + this.world.sunLightOffset.z,
+      );
+      this.world.sunLight.target.position.copy(wPos);
+      this.world.sunLight.target.updateMatrixWorld();
+      this.world.updateEffects(dt, elapsed);
+      return;
+    }
 
     const sample = sampleTrack(this.layout.config, player.s);
     const playerPos = player.visual.root.position;

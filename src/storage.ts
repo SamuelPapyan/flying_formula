@@ -3,6 +3,7 @@ import type { SaveData, TrackId, LeaderboardEntry } from './types';
 
 import { isValidLanguage, readStoredLanguage } from './i18n';
 import { isValidTimeOfDay, readStoredTimeOfDay } from './atmosphere';
+import { readStoredHolidayMode } from './holiday';
 
 const STORAGE_KEY = 'flying_formula_save_v1';
 
@@ -28,6 +29,7 @@ export function createDefaultSave(): SaveData {
       muted: false,
       language: readStoredLanguage(),
       timeOfDay: readStoredTimeOfDay(),
+      holidayMode: readStoredHolidayMode(),
     },
     leaderboard: {
       cyber: DEFAULT_LB('cyber'),
@@ -81,6 +83,7 @@ export async function loadPlayerSave(): Promise<SaveData> {
         muted: typeof set.muted === 'boolean' ? set.muted : false,
         language: isValidLanguage(set.language) ? set.language : def.settings.language,
         timeOfDay: isValidTimeOfDay(set.timeOfDay) ? set.timeOfDay : def.settings.timeOfDay,
+        holidayMode: typeof set.holidayMode === 'boolean' ? set.holidayMode : def.settings.holidayMode,
       },
       leaderboard,
     };

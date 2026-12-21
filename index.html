@@ -129,6 +129,13 @@
       box-shadow: 0 0 22px rgba(44, 244, 255, 0.25);
       overflow: hidden;
     }
+    .loading-bar-track {
+      width: 100%;
+      height: 100%;
+      border-radius: 999px;
+      overflow: hidden;
+      position: relative;
+    }
     .loading-bar-fill {
       height: 100%;
       width: 0%;
@@ -207,6 +214,9 @@
       background: linear-gradient(180deg, rgba(16, 10, 38, 0.58) 0%, rgba(16, 10, 38, 0.12) 48%, rgba(12, 8, 30, 0.72) 100%);
     }
     .menu-poster-header {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
       text-align: center;
       margin-top: clamp(6px, 2vh, 24px);
     }
@@ -402,73 +412,373 @@
       text-align: center;
     }
 
-    /* ===== GARAGE SCREEN ===== */
-    #screen-garage {
-      flex-direction: column;
-      justify-content: space-between;
-      padding: max(14px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
-      background: linear-gradient(180deg, rgba(10, 12, 30, 0.72) 0%, rgba(10, 12, 30, 0.08) 45%, rgba(10, 12, 30, 0.84) 100%);
+    .loading-logo-img {
+      display: block;
+      margin: 0 auto;
+      height: clamp(68px, 14vh, 118px);
+      width: auto;
+      max-width: min(460px, 86vw);
+      object-fit: contain;
+      filter: drop-shadow(0 6px 20px rgba(44, 244, 255, 0.45));
     }
-    .garage-topbar {
+    .menu-logo-img {
+      display: block;
+      margin: 0 auto;
+      height: clamp(72px, 15vh, 134px);
+      width: auto;
+      max-width: min(540px, 88vw);
+      object-fit: contain;
+      filter: drop-shadow(0 8px 24px rgba(8, 6, 26, 0.85)) drop-shadow(0 0 22px rgba(44, 244, 255, 0.45));
+    }
+
+    /* ===== GARAGE SCREEN (SCI-FI HANGAR UI) ===== */
+    #screen-garage {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      justify-content: flex-start;
+      padding: max(12px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+      background:
+        radial-gradient(ellipse at 65% 58%, rgba(44, 244, 255, 0.04) 0%, rgba(8, 12, 28, 0.34) 72%, rgba(6, 10, 24, 0.62) 100%),
+        linear-gradient(90deg, rgba(6, 14, 32, 0.62) 0%, rgba(6, 14, 32, 0.16) 40%, rgba(6, 14, 32, 0.04) 68%, rgba(6, 14, 32, 0.22) 100%);
+    }
+    #screen-garage.active {
+      display: flex;
+    }
+
+    .garage-header {
+      position: relative;
+      width: 100%;
+      min-height: clamp(62px, 10.5vh, 104px);
+      display: flex;
+      align-items: flex-start;
+      justify-content: flex-end;
+      pointer-events: none;
+      z-index: 3;
+    }
+    .garage-logo-wrap {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      transform: translateX(-50%);
+      pointer-events: none;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    .garage-logo-img {
+      display: block;
+      height: clamp(58px, 11.5vh, 104px);
+      width: auto;
+      max-width: min(420px, 44vw);
+      object-fit: contain;
+      filter: drop-shadow(0 4px 16px rgba(6, 12, 32, 0.85)) drop-shadow(0 0 18px rgba(44, 244, 255, 0.42));
+    }
+
+    .garage-top-right {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding-left: 48px;
-    }
-    .garage-cards {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 12px;
-      width: min(860px, 100%);
-      margin: 0 auto;
-    }
-    .upgrade-card {
-      pointer-events: auto;
-      background: var(--bg-card);
-      border: 1.5px solid rgba(44, 244, 255, 0.45);
-      border-radius: 16px;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
       gap: 10px;
-      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+      pointer-events: auto;
+      margin-top: 4px;
     }
-    .upgrade-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 6px;
-    }
-    .upgrade-title {
+    .garage-coin-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      min-height: 44px;
+      padding: 7px 16px 7px 12px;
+      background: linear-gradient(135deg, rgba(16, 26, 52, 0.9), rgba(10, 18, 38, 0.92));
+      border: 1.5px solid rgba(118, 178, 224, 0.6);
+      clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+      box-shadow: inset 0 0 14px rgba(44, 244, 255, 0.14), 0 6px 18px rgba(0, 0, 0, 0.45);
       font-family: var(--font-display);
-      font-size: 16px;
-      font-weight: 800;
+      font-size: clamp(16px, 1.8vw, 20px);
+      font-weight: 700;
+      letter-spacing: 0.04em;
       color: #ffffff;
     }
-    .upgrade-lvl {
+    .garage-coin-svg {
+      flex-shrink: 0;
+      display: block;
+      filter: drop-shadow(0 0 6px rgba(255, 209, 71, 0.6));
+    }
+    .garage-map-btn {
+      pointer-events: auto;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 8px 18px;
+      background: linear-gradient(135deg, rgba(18, 86, 118, 0.85), rgba(10, 42, 74, 0.92));
+      border: 1.8px solid #2cf4ff;
+      clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+      box-shadow: 0 0 18px rgba(44, 244, 255, 0.4), inset 0 0 14px rgba(44, 244, 255, 0.22);
+      color: #e8fcff;
       font-family: var(--font-display);
-      font-size: 13px;
-      color: var(--neon-cyan);
+      font-size: clamp(14px, 1.5vw, 17px);
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      transition: transform 0.12s ease, box-shadow 0.14s ease, background 0.14s ease;
     }
-    .upgrade-desc {
-      font-size: 12px;
-      color: var(--text-muted);
-      line-height: 1.35;
+    .garage-map-btn:hover {
+      background: linear-gradient(135deg, rgba(32, 134, 176, 0.94), rgba(16, 66, 112, 0.96));
+      box-shadow: 0 0 26px rgba(44, 244, 255, 0.72), inset 0 0 18px rgba(44, 244, 255, 0.34);
+      transform: translateY(-1px);
     }
-    .upgrade-pips {
+    .garage-map-btn:active {
+      transform: scale(0.96);
+    }
+    .garage-map-chevrons {
+      display: inline-flex;
+      align-items: center;
+      color: #2cf4ff;
+      filter: drop-shadow(0 0 6px rgba(44, 244, 255, 0.85));
+    }
+
+    /* Left-side Futuristic Glassmorphic KART UPGRADES Panel */
+    .garage-main {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      padding: 6px 0 4px clamp(4px, 1.6vw, 22px);
+      pointer-events: none;
+      min-height: 0;
+    }
+    .garage-panel-wrap {
+      position: relative;
+      width: clamp(332px, 34vw, 438px);
+      max-width: 92vw;
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+    }
+    .garage-panel-tab {
+      align-self: flex-start;
+      position: relative;
+      padding: 8px 34px 7px 18px;
+      background: linear-gradient(90deg, rgba(18, 42, 78, 0.94), rgba(12, 26, 54, 0.92));
+      border: 1.5px solid rgba(44, 244, 255, 0.78);
+      border-bottom: none;
+      clip-path: polygon(10px 0, calc(100% - 22px) 0, 100% 100%, 0 100%, 0 10px);
+      font-family: var(--font-display);
+      font-size: clamp(16px, 1.7vw, 21px);
+      font-weight: 800;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: #ffffff;
+      text-shadow: 0 0 12px rgba(44, 244, 255, 0.65);
+      box-shadow: inset 0 1px 0 rgba(160, 250, 255, 0.35);
+    }
+    .garage-panel-body {
+      position: relative;
+      padding: clamp(14px, 2.2vh, 22px) clamp(14px, 1.8vw, 20px);
+      background:
+        repeating-linear-gradient(
+          180deg,
+          rgba(44, 244, 255, 0.03) 0px,
+          rgba(44, 244, 255, 0.03) 1px,
+          transparent 1px,
+          transparent 4px
+        ),
+        linear-gradient(165deg, rgba(8, 22, 46, 0.84) 0%, rgba(10, 18, 40, 0.88) 55%, rgba(12, 26, 52, 0.84) 100%);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1.8px solid rgba(44, 244, 255, 0.78);
+      border-radius: 0 8px 10px 10px;
+      box-shadow:
+        0 18px 46px rgba(0, 0, 0, 0.62),
+        0 0 26px rgba(44, 244, 255, 0.24),
+        inset 0 0 28px rgba(44, 244, 255, 0.1);
+    }
+    .garage-panel-body::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: -2px;
+      width: 62%;
+      height: 3px;
+      background: linear-gradient(90deg, #2cf4ff, rgba(44, 244, 255, 0.15));
+      box-shadow: 0 0 12px #2cf4ff;
+      pointer-events: none;
+    }
+
+    .garage-cards {
+      display: flex;
+      flex-direction: column;
+      gap: clamp(14px, 2.4vh, 22px);
+    }
+
+    .garage-upgrade-row {
+      --row-accent: #2cf4ff;
+      --row-glow: rgba(44, 244, 255, 0.55);
+      --row-fill-a: #5ef6ff;
+      --row-fill-b: #1bd1f0;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .garage-upgrade-row.theme-speed {
+      --row-accent: #ffa940;
+      --row-glow: rgba(255, 160, 48, 0.62);
+      --row-fill-a: #ffc466;
+      --row-fill-b: #ff8e2b;
+    }
+    .garage-upgrade-row.theme-flight {
+      --row-accent: #ff3ca6;
+      --row-glow: rgba(255, 60, 166, 0.62);
+      --row-fill-a: #ff5ab8;
+      --row-fill-b: #e61c7e;
+    }
+    .garage-upgrade-row.theme-armor {
+      --row-accent: #4df4ff;
+      --row-glow: rgba(44, 244, 255, 0.62);
+      --row-fill-a: #8cfbff;
+      --row-fill-b: #26d8f5;
+    }
+
+    /* Corner-bracketed sci-fi icon box */
+    .garage-icon-frame {
+      position: relative;
+      flex-shrink: 0;
+      width: clamp(64px, 7.2vw, 76px);
+      height: clamp(64px, 7.2vw, 76px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.05) 0%, rgba(6, 14, 30, 0.52) 100%);
+      color: var(--row-accent);
+    }
+    .garage-icon-frame .corner {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      border-color: var(--row-accent);
+      border-style: solid;
+      filter: drop-shadow(0 0 6px var(--row-glow));
+    }
+    .garage-icon-frame .corner.tl { top: 0; left: 0; border-width: 2.5px 0 0 2.5px; }
+    .garage-icon-frame .corner.tr { top: 0; right: 0; border-width: 2.5px 2.5px 0 0; }
+    .garage-icon-frame .corner.bl { bottom: 0; left: 0; border-width: 0 0 2.5px 2.5px; }
+    .garage-icon-frame .corner.br { bottom: 0; right: 0; border-width: 0 2.5px 2.5px 0; }
+    .garage-icon-svg {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      filter: drop-shadow(0 0 10px var(--row-glow));
+    }
+
+    .garage-row-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .garage-row-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .garage-row-title {
+      font-family: var(--font-display);
+      font-size: clamp(13.5px, 1.38vw, 16.5px);
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      line-height: 1.15;
+      text-transform: uppercase;
+      color: #f4f9ff;
+      white-space: normal;
+      overflow-wrap: break-word;
+    }
+    .garage-row-lvl {
+      flex-shrink: 0;
+      font-family: var(--font-display);
+      font-size: clamp(14px, 1.5vw, 17px);
+      font-weight: 800;
+      color: var(--row-accent);
+      text-shadow: 0 0 10px var(--row-glow);
+    }
+
+    /* 5-segment slanted parallelogram progress bar */
+    .garage-segs {
       display: flex;
       gap: 5px;
+      padding: 0 3px;
     }
-    .upgrade-pip {
+    .garage-seg {
       flex: 1;
-      height: 8px;
-      border-radius: 99px;
-      background: rgba(255, 255, 255, 0.14);
+      height: clamp(13px, 1.9vh, 17px);
+      transform: skewX(-16deg);
+      border: 1.5px solid var(--row-accent);
+      background: rgba(8, 16, 36, 0.55);
+      border-radius: 2px;
+      transition: background 0.16s ease, box-shadow 0.16s ease;
     }
-    .upgrade-pip.filled {
-      background: linear-gradient(90deg, #2cf4ff, #ff3ca6);
-      box-shadow: 0 0 8px rgba(44, 244, 255, 0.65);
+    .garage-seg.filled {
+      background: linear-gradient(180deg, var(--row-fill-a) 0%, var(--row-fill-b) 100%);
+      box-shadow: 0 0 12px var(--row-glow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    }
+
+    .garage-row-action {
+      display: flex;
+      justify-content: flex-start;
+      margin-top: 2px;
+    }
+    .garage-upgrade-btn {
+      pointer-events: auto;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      min-height: 36px;
+      min-width: 148px;
+      padding: 6px 16px;
+      background: linear-gradient(135deg, rgba(16, 26, 52, 0.88), rgba(10, 18, 38, 0.94));
+      border: 1.8px solid var(--row-accent);
+      clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+      box-shadow: 0 0 12px rgba(0, 0, 0, 0.35), inset 0 0 12px rgba(255, 255, 255, 0.04);
+      color: #ffffff;
+      font-family: var(--font-display);
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      transition: transform 0.12s ease, box-shadow 0.14s ease, background 0.14s ease;
+    }
+    .garage-upgrade-btn.affordable {
+      box-shadow: 0 0 16px var(--row-glow), inset 0 0 14px rgba(255, 255, 255, 0.1);
+    }
+    .garage-upgrade-btn.affordable:hover {
+      background: linear-gradient(135deg, rgba(32, 46, 86, 0.96), rgba(20, 32, 64, 0.98));
+      box-shadow: 0 0 24px var(--row-glow), inset 0 0 18px rgba(255, 255, 255, 0.16);
+      transform: translateY(-1px);
+    }
+    .garage-upgrade-btn.affordable:active {
+      transform: scale(0.96);
+    }
+    .garage-upgrade-btn:disabled {
+      opacity: 0.52;
+      cursor: not-allowed;
+      transform: none;
+    }
+    .garage-upgrade-btn.maxed {
+      border-color: rgba(140, 255, 210, 0.65);
+      color: #9effdc;
+      opacity: 0.85;
+    }
+    .garage-btn-cost {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: #ffe28a;
     }
 
     /* ===== IN-RACE HUD ===== */
@@ -1112,9 +1422,37 @@
     }
 
     @media (max-width: 760px) {
-      .garage-cards {
-        grid-template-columns: 1fr;
-        max-height: 52dvh;
+      .garage-logo-wrap {
+        position: static;
+        transform: none;
+      }
+      .garage-header {
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        min-height: 48px;
+        padding-left: 44px;
+      }
+      .garage-logo-img {
+        height: 44px;
+        max-width: 44vw;
+      }
+      .garage-coin-badge,
+      .garage-map-btn {
+        min-height: 40px;
+        padding: 6px 12px;
+        font-size: 13px;
+      }
+      .garage-main {
+        align-items: flex-end;
+        padding-left: 0;
+      }
+      .garage-panel-wrap {
+        width: 100%;
+        max-width: 100%;
+      }
+      .garage-panel-body {
+        max-height: 54dvh;
         overflow-y: auto;
       }
       .hud-pill {
@@ -1146,6 +1484,50 @@
       .hud-controls-tip {
         display: none;
       }
+      #screen-garage {
+        padding-top: 8px;
+        padding-bottom: 8px;
+      }
+      .garage-header {
+        min-height: 46px;
+      }
+      .garage-logo-img {
+        height: 46px;
+      }
+      .garage-panel-wrap {
+        width: clamp(296px, 38vw, 355px);
+      }
+      .garage-panel-tab {
+        padding: 4px 24px 4px 12px;
+        font-size: 13px;
+      }
+      .garage-panel-body {
+        padding: 10px 12px;
+      }
+      .garage-cards {
+        gap: 10px;
+      }
+      .garage-icon-frame {
+        width: 50px;
+        height: 50px;
+      }
+      .garage-icon-svg svg {
+        width: 28px;
+        height: 28px;
+      }
+      .garage-row-title,
+      .garage-row-lvl {
+        font-size: 12.5px;
+      }
+      .garage-seg {
+        height: 11px;
+      }
+      .garage-upgrade-btn {
+        min-height: 30px;
+        min-width: 126px;
+        padding: 4px 12px;
+        font-size: 12px;
+      }
     }
 
     @media (max-width: 540px) {
@@ -1164,6 +1546,469 @@
         font-size: 20px;
       }
     }
+
+    /* ===== HOLIDAY MODE TOGGLE & FESTIVE STYLING ===== */
+    .setting-row-holiday {
+      align-items: center;
+    }
+    .setting-label-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .setting-desc {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.3;
+    }
+    .holiday-switch {
+      pointer-events: auto;
+      cursor: pointer;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      min-height: 44px;
+      padding: 6px 12px 6px 8px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(44, 244, 255, 0.45);
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text-main);
+      font-family: var(--font-display);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .holiday-switch:hover {
+      border-color: var(--neon-cyan);
+    }
+    .holiday-switch-track {
+      position: relative;
+      width: 42px;
+      height: 22px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.35);
+      transition: background 0.18s ease;
+    }
+    .holiday-switch-thumb {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #e2e8f0;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+      transition: transform 0.18s ease, background 0.18s ease;
+    }
+    .holiday-switch.on {
+      border-color: #ffd147;
+      background: linear-gradient(135deg, rgba(225, 29, 72, 0.42), rgba(22, 163, 74, 0.38));
+      box-shadow: 0 0 18px rgba(255, 209, 71, 0.42);
+      color: #fff6d6;
+    }
+    .holiday-switch.on .holiday-switch-track {
+      background: linear-gradient(90deg, #e11d48, #16a34a);
+    }
+    .holiday-switch.on .holiday-switch-thumb {
+      transform: translateX(20px);
+      background: #ffe066;
+    }
+
+    /* Holiday logo wrapper (dormant when holiday mode is OFF) */
+    .logo-holiday-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      max-width: 100%;
+    }
+    .logo-holiday-accent {
+      display: none;
+      position: absolute;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .logo-holiday-accent.left {
+      top: -10px;
+      left: -8px;
+      width: clamp(36px, 5vw, 56px);
+      height: auto;
+      filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.65));
+    }
+    .logo-holiday-accent.right {
+      top: -10px;
+      right: -8px;
+      width: clamp(36px, 5vw, 56px);
+      height: auto;
+      transform: scaleX(-1);
+      filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.65));
+    }
+    .map-holiday-snow {
+      display: none;
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    @keyframes candyStripeScroll {
+      from { background-position: 0 0; }
+      to { background-position: 40px 0; }
+    }
+    @keyframes mapSnowFall {
+      from { background-position: 0 0, 40px -60px; }
+      to { background-position: 120px 260px, 10px 220px; }
+    }
+
+    /* ----- HOLIDAY MODE ACTIVE STYLES ----- */
+    body.holiday-mode .logo-holiday-accent {
+      display: block;
+    }
+    body.holiday-mode [data-logo-img] {
+      filter:
+        drop-shadow(0 6px 18px rgba(8, 12, 24, 0.88))
+        drop-shadow(0 0 18px rgba(255, 209, 71, 0.72))
+        drop-shadow(0 0 28px rgba(225, 29, 72, 0.55));
+    }
+
+    /* Holiday Loading Screen & Seamless Candy-Cane Loading Bar */
+    body.holiday-mode #screen-loading {
+      background: radial-gradient(circle at 50% 35%, #193a3c 0%, #241029 56%, #09131f 100%);
+    }
+    body.holiday-mode .loading-sub {
+      color: #ffe28a;
+      text-shadow: 0 0 12px rgba(255, 209, 71, 0.55);
+    }
+    body.holiday-mode .loading-bar-wrap {
+      background: rgba(15, 28, 42, 0.78);
+      border: 2px solid #ffd147;
+      box-shadow:
+        0 0 24px rgba(225, 29, 72, 0.45),
+        inset 0 2px 0 rgba(255, 255, 255, 0.45);
+    }
+    body.holiday-mode .loading-bar-fill {
+      background-color: #e11d48;
+      background-image: linear-gradient(
+        -45deg,
+        #e11d48 0%,
+        #e11d48 21%,
+        #ffffff 21%,
+        #ffffff 42%,
+        #16a34a 42%,
+        #16a34a 50%,
+        #e11d48 50%,
+        #e11d48 71%,
+        #ffffff 71%,
+        #ffffff 92%,
+        #16a34a 92%,
+        #16a34a 100%
+      );
+      background-size: 40px 40px;
+      background-repeat: repeat;
+      animation: candyStripeScroll 0.95s linear infinite;
+      box-shadow: 0 0 14px rgba(255, 209, 71, 0.78);
+      will-change: background-position;
+    }
+
+    /* Holiday Main Menu */
+    body.holiday-mode .menu-badge {
+      background: linear-gradient(135deg, rgba(185, 28, 60, 0.86), rgba(17, 94, 58, 0.86));
+      border-color: #ffd147;
+      color: #fff6d6;
+      box-shadow: 0 0 16px rgba(255, 209, 71, 0.45);
+    }
+    body.holiday-mode .menu-coins-pill {
+      border-color: #ffd147;
+      background: linear-gradient(135deg, rgba(20, 44, 38, 0.9), rgba(44, 16, 30, 0.9));
+      box-shadow: 0 4px 18px rgba(225, 29, 72, 0.35);
+    }
+
+    /* Holiday Track Selection Map */
+    body.holiday-mode #screen-map {
+      background: radial-gradient(circle at 50% 42%, rgba(18, 52, 62, 0.92) 0%, rgba(16, 14, 34, 0.96) 62%, rgba(18, 8, 22, 0.98) 100%);
+    }
+    body.holiday-mode .map-heading {
+      color: #fff6d6;
+      text-shadow: 0 0 18px rgba(255, 209, 71, 0.65), 0 0 10px rgba(225, 29, 72, 0.5);
+    }
+    body.holiday-mode .map-canvas-frame {
+      border: 2.5px solid #ffd147;
+      box-shadow:
+        0 16px 48px rgba(0, 0, 0, 0.72),
+        0 0 34px rgba(225, 29, 72, 0.32),
+        inset 0 0 28px rgba(210, 240, 255, 0.22);
+    }
+    body.holiday-mode .map-bg-img {
+      filter: saturate(1.06) brightness(0.96) hue-rotate(-8deg) contrast(1.06);
+    }
+    body.holiday-mode .map-holiday-snow {
+      display: block;
+      background-image:
+        radial-gradient(2.5px 2.5px at 20px 30px, rgba(255, 255, 255, 0.85) 50%, transparent 100%),
+        radial-gradient(2px 2px at 90px 70px, rgba(225, 246, 255, 0.75) 50%, transparent 100%),
+        radial-gradient(3px 3px at 150px 120px, rgba(255, 255, 255, 0.8) 50%, transparent 100%),
+        radial-gradient(2px 2px at 60px 170px, rgba(255, 242, 196, 0.7) 50%, transparent 100%);
+      background-size: 200px 200px, 160px 160px;
+      animation: mapSnowFall 7.5s linear infinite;
+    }
+    body.holiday-mode .map-center-title {
+      background: linear-gradient(135deg, rgba(165, 22, 54, 0.95), rgba(18, 92, 56, 0.95));
+      border-color: #ffd147;
+      color: #fff8de;
+      box-shadow: 0 0 24px rgba(255, 209, 71, 0.65);
+    }
+    body.holiday-mode .map-pin {
+      background: linear-gradient(155deg, rgba(16, 46, 46, 0.95), rgba(46, 16, 32, 0.95));
+      border: 2px solid #ffd147;
+      box-shadow:
+        0 8px 24px rgba(0, 0, 0, 0.65),
+        0 0 18px rgba(225, 29, 72, 0.42),
+        inset 0 3px 0 rgba(240, 250, 255, 0.75);
+    }
+    body.holiday-mode .map-pin-meta {
+      color: #ffe28a;
+    }
+    body.holiday-mode .map-pin:hover {
+      border-color: #ffffff;
+      box-shadow: 0 10px 30px rgba(255, 209, 71, 0.72);
+    }
+
+    /* Holiday Garage UI */
+    body.holiday-mode #screen-garage {
+      background:
+        radial-gradient(ellipse at 65% 58%, rgba(255, 209, 71, 0.07) 0%, rgba(10, 24, 30, 0.34) 72%, rgba(16, 10, 24, 0.64) 100%),
+        linear-gradient(90deg, rgba(10, 28, 30, 0.66) 0%, rgba(28, 12, 24, 0.20) 44%, rgba(8, 18, 28, 0.05) 70%, rgba(10, 20, 32, 0.24) 100%);
+    }
+    body.holiday-mode .garage-panel-tab {
+      background: linear-gradient(90deg, rgba(168, 24, 56, 0.95), rgba(20, 88, 56, 0.94));
+      border-color: #ffd147;
+      color: #fff8de;
+      text-shadow: 0 0 12px rgba(255, 209, 71, 0.75);
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.5);
+    }
+    body.holiday-mode .garage-panel-body {
+      background:
+        repeating-linear-gradient(
+          180deg,
+          rgba(255, 209, 71, 0.04) 0px,
+          rgba(255, 209, 71, 0.04) 1px,
+          transparent 1px,
+          transparent 4px
+        ),
+        linear-gradient(165deg, rgba(14, 38, 36, 0.86) 0%, rgba(24, 18, 36, 0.90) 55%, rgba(36, 14, 28, 0.86) 100%);
+      border-color: rgba(255, 209, 71, 0.82);
+      box-shadow:
+        0 18px 46px rgba(0, 0, 0, 0.62),
+        0 0 28px rgba(225, 29, 72, 0.28),
+        inset 0 2px 0 rgba(240, 250, 255, 0.55);
+    }
+    body.holiday-mode .garage-panel-body::before {
+      background: linear-gradient(90deg, #ffffff, #ffd147 55%, rgba(225, 29, 72, 0.25));
+      box-shadow: 0 0 14px #ffd147;
+    }
+    body.holiday-mode .garage-coin-badge {
+      background: linear-gradient(135deg, rgba(22, 48, 40, 0.92), rgba(44, 16, 30, 0.92));
+      border-color: rgba(255, 209, 71, 0.78);
+      box-shadow: inset 0 0 14px rgba(255, 209, 71, 0.18), 0 6px 18px rgba(0, 0, 0, 0.45);
+    }
+    body.holiday-mode .garage-map-btn {
+      background: linear-gradient(135deg, rgba(185, 28, 60, 0.88), rgba(18, 94, 58, 0.92));
+      border-color: #ffd147;
+      color: #fff8de;
+      box-shadow: 0 0 20px rgba(255, 209, 71, 0.45), inset 0 0 14px rgba(255, 255, 255, 0.18);
+    }
+    body.holiday-mode .garage-map-chevrons {
+      color: #ffe28a;
+      filter: drop-shadow(0 0 6px rgba(255, 209, 71, 0.9));
+    }
+    body.holiday-mode .garage-upgrade-btn.affordable {
+      border-color: #ffd147;
+      background: linear-gradient(135deg, rgba(160, 24, 52, 0.78), rgba(18, 76, 52, 0.88));
+    }
+
+    /* ===== CINEMATIC TRANSITIONS, TRACK INTRO & FINISH CELEBRATION ===== */
+    #screen-hud .hud-top,
+    #screen-hud .hud-bottom {
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+    #screen-hud.cinematic-mode .hud-top {
+      opacity: 0;
+      transform: translateY(-14px);
+      pointer-events: none;
+    }
+    #screen-hud.cinematic-mode .hud-bottom {
+      opacity: 0;
+      transform: translateY(14px);
+      pointer-events: none;
+    }
+    #screen-hud.cinematic-mode .hud-top *,
+    #screen-hud.cinematic-mode .hud-bottom * {
+      pointer-events: none;
+    }
+
+    #screen-fade {
+      position: fixed;
+      inset: 0;
+      background: #000000;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 60;
+      will-change: opacity;
+    }
+
+    #cinematic-bars {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 22;
+    }
+    .cinematic-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: clamp(32px, 7.5vh, 66px);
+      background: linear-gradient(180deg, #04030c 0%, rgba(6, 5, 16, 0.96) 100%);
+      transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .cinematic-bar.top {
+      top: 0;
+      transform: translateY(-100%);
+      border-bottom: 1px solid rgba(44, 244, 255, 0.25);
+    }
+    .cinematic-bar.bottom {
+      bottom: 0;
+      transform: translateY(100%);
+      border-top: 1px solid rgba(44, 244, 255, 0.25);
+    }
+    #cinematic-bars.active .cinematic-bar.top,
+    #cinematic-bars.active .cinematic-bar.bottom {
+      transform: translateY(0);
+    }
+
+    #cinematic-track-banner {
+      position: fixed;
+      left: 50%;
+      bottom: clamp(40px, 8.5vh, 76px);
+      transform: translate(-50%, 16px);
+      z-index: 24;
+      pointer-events: none;
+      opacity: 0;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      padding: 8px 26px 9px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(10, 14, 38, 0.82), rgba(28, 12, 48, 0.82));
+      border: 1.5px solid rgba(44, 244, 255, 0.65);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65), 0 0 24px rgba(44, 244, 255, 0.3);
+      backdrop-filter: blur(6px);
+      max-width: min(560px, 90vw);
+      transition: opacity 0.4s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #cinematic-track-banner.show {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+    .cinematic-track-kicker {
+      font-family: var(--font-display);
+      font-size: clamp(10px, 1.2vw, 12px);
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: var(--neon-cyan);
+    }
+    .cinematic-track-name {
+      font-family: var(--font-display);
+      font-size: clamp(22px, 3.6vw, 38px);
+      font-weight: 800;
+      line-height: 1.05;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      background: linear-gradient(180deg, #ffffff 0%, #c6f7ff 55%, #ffd147 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.85));
+      margin: 0;
+      white-space: nowrap;
+    }
+    .cinematic-track-sub {
+      font-size: clamp(11px, 1.3vw, 13px);
+      font-weight: 600;
+      color: var(--text-muted);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    body.holiday-mode #cinematic-track-banner {
+      background: linear-gradient(135deg, rgba(16, 44, 42, 0.88), rgba(52, 14, 30, 0.88));
+      border-color: #ffd147;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65), 0 0 28px rgba(255, 209, 71, 0.42);
+    }
+    body.holiday-mode .cinematic-track-kicker {
+      color: #ffe28a;
+    }
+
+    #confetti-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100dvh;
+      pointer-events: none;
+      z-index: 26;
+      display: none;
+    }
+
+    #finish-banner {
+      position: fixed;
+      left: 50%;
+      top: 46%;
+      transform: translate(-50%, -50%) scale(0.72);
+      z-index: 28;
+      pointer-events: none;
+      opacity: 0;
+      text-align: center;
+      padding: 16px 38px;
+      border-radius: 20px;
+      transition: opacity 0.35s ease, transform 0.5s cubic-bezier(0.18, 0.89, 0.32, 1.28);
+      max-width: 92vw;
+    }
+    #finish-banner.show {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+    .finish-banner-text {
+      font-family: var(--font-display);
+      font-size: clamp(46px, 10vw, 108px);
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      line-height: 1;
+      margin: 0;
+      white-space: nowrap;
+    }
+    #finish-banner.victory .finish-banner-text {
+      background: linear-gradient(180deg, #fff9d2 0%, #ffe066 36%, #ffb703 72%, #d97706 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      filter:
+        drop-shadow(0 6px 18px rgba(0, 0, 0, 0.92))
+        drop-shadow(0 0 28px rgba(255, 209, 71, 0.92))
+        drop-shadow(0 0 54px rgba(255, 160, 0, 0.65));
+    }
+    #finish-banner.defeat .finish-banner-text {
+      background: linear-gradient(180deg, #ffd6de 0%, #ff5c7c 38%, #e11d48 74%, #881337 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      filter:
+        drop-shadow(0 6px 18px rgba(0, 0, 0, 0.92))
+        drop-shadow(0 0 28px rgba(225, 29, 72, 0.92))
+        drop-shadow(0 0 54px rgba(225, 29, 72, 0.62));
+    }
   </style>
 </head>
 <body>
@@ -1173,11 +2018,29 @@
     <!-- 1. LOADING SCREEN -->
     <div id="screen-loading" class="screen active" data-gate="loading">
       <div class="loading-logo">
-        <h1 class="loading-title" data-i18n="gameTitle">Flying Formula</h1>
+        <div class="logo-holiday-wrap">
+          <svg class="logo-holiday-accent left" viewBox="0 0 64 48" aria-hidden="true">
+            <path d="M22 24 C10 18 4 10 8 4 C16 6 24 12 28 20 Z" fill="#15803d" stroke="#4ade80" stroke-width="1.6" />
+            <path d="M24 26 C12 28 4 34 6 42 C15 40 24 35 28 28 Z" fill="#166534" stroke="#4ade80" stroke-width="1.6" />
+            <path d="M28 22 C36 10 46 6 54 10 C48 18 40 24 30 26 Z" fill="#15803d" stroke="#4ade80" stroke-width="1.6" />
+            <circle cx="25" cy="24" r="5" fill="#ef4444" /><circle cx="32" cy="28" r="4.5" fill="#dc2626" /><circle cx="23" cy="31" r="4.2" fill="#ef4444" />
+            <circle cx="23.5" cy="22.5" r="1.4" fill="#fecaca" />
+          </svg>
+          <img class="loading-logo-img" data-logo-img src="assets/logos/logo_en.png" alt="Flying Formula">
+          <svg class="logo-holiday-accent right" viewBox="0 0 64 48" aria-hidden="true">
+            <path d="M22 24 C10 18 4 10 8 4 C16 6 24 12 28 20 Z" fill="#15803d" stroke="#4ade80" stroke-width="1.6" />
+            <path d="M24 26 C12 28 4 34 6 42 C15 40 24 35 28 28 Z" fill="#166534" stroke="#4ade80" stroke-width="1.6" />
+            <path d="M28 22 C36 10 46 6 54 10 C48 18 40 24 30 26 Z" fill="#15803d" stroke="#4ade80" stroke-width="1.6" />
+            <circle cx="25" cy="24" r="5" fill="#ef4444" /><circle cx="32" cy="28" r="4.5" fill="#dc2626" /><circle cx="23" cy="31" r="4.2" fill="#ef4444" />
+            <circle cx="23.5" cy="22.5" r="1.4" fill="#fecaca" />
+          </svg>
+        </div>
         <div class="loading-sub" data-i18n="loadingSub">Jet-Powered Aerial Kart Racing</div>
       </div>
       <div class="loading-bar-wrap">
-        <div id="loading-bar-fill" class="loading-bar-fill"></div>
+        <div class="loading-bar-track">
+          <div id="loading-bar-fill" class="loading-bar-fill"></div>
+        </div>
       </div>
       <div id="loading-status" class="loading-status">Initializing world... 0%</div>
     </div>
@@ -1187,7 +2050,23 @@
       <div id="menu-coins" class="menu-coins-pill">🪙 0</div>
       <div class="menu-poster-header">
         <div class="menu-badge" data-i18n="menuBadge">3D Sky Formula</div>
-        <h1 class="menu-title" data-i18n="gameTitle">Flying Formula</h1>
+        <div class="logo-holiday-wrap">
+          <svg class="logo-holiday-accent left" viewBox="0 0 64 48" aria-hidden="true">
+            <path d="M22 24 C10 18 4 10 8 4 C16 6 24 12 28 20 Z" fill="#15803d" stroke="#4ade80" stroke-width="1.6" />
+            <path d="M24 26 C12 28 4 34 6 42 C15 40 24 35 28 28 Z" fill="#166534" stroke="#4ade80" stroke-width="1.6" />
+            <path d="M28 22 C36 10 46 6 54 10 C48 18 40 24 30 26 Z" fill="#15803d" stroke="#4ade80" stroke-width="1.6" />
+            <circle cx="25" cy="24" r="5" fill="#ef4444" /><circle cx="32" cy="28" r="4.5" fill="#dc2626" /><circle cx="23" cy="31" r="4.2" fill="#ef4444" />
+            <circle cx="23.5" cy="22.5" r="1.4" fill="#fecaca" />
+          </svg>
+          <img id="menu-logo-img" class="menu-logo-img" data-logo-img src="assets/logos/logo_en.png" alt="Flying Formula">
+          <svg class="logo-holiday-accent right" viewBox="0 0 64 48" aria-hidden="true">
+            <path d="M22 24 C10 18 4 10 8 4 C16 6 24 12 28 20 Z" fill="#15803d" stroke="#4ade80" stroke-width="1.6" />
+            <path d="M24 26 C12 28 4 34 6 42 C15 40 24 35 28 28 Z" fill="#166534" stroke="#4ade80" stroke-width="1.6" />
+            <path d="M28 22 C36 10 46 6 54 10 C48 18 40 24 30 26 Z" fill="#15803d" stroke="#4ade80" stroke-width="1.6" />
+            <circle cx="25" cy="24" r="5" fill="#ef4444" /><circle cx="32" cy="28" r="4.5" fill="#dc2626" /><circle cx="23" cy="31" r="4.2" fill="#ef4444" />
+            <circle cx="23.5" cy="22.5" r="1.4" fill="#fecaca" />
+          </svg>
+        </div>
         <p class="menu-subtitle" data-i18n="menuSubtitle">Conquer tracks in the clouds, fly through rings, and finish first!</p>
       </div>
       <div class="menu-actions">
@@ -1211,6 +2090,7 @@
       </div>
       <div class="map-canvas-frame">
         <img class="map-bg-img" src="assets/textures/track_map.png" alt="Sky Tracks Map" data-i18n-alt="mapAlt">
+        <div class="map-holiday-snow" aria-hidden="true"></div>
         <div class="map-center-title" style="top: 59%;" data-i18n="gameTitleUpper">FLYING FORMULA</div>
         <button class="map-pin" data-track="cyber" style="left: 28%; top: 10%;">
           <span class="map-pin-name">Cyber Metropolis</span>
@@ -1234,14 +2114,61 @@
 
     <!-- 4. UPGRADE GARAGE -->
     <div id="screen-garage" class="screen">
-      <div class="garage-topbar">
-        <h2 class="map-heading" data-i18n="garageHeading">Upgrade Garage</h2>
-        <div class="map-topbar-actions">
-          <span id="garage-coins" class="coin-badge">🪙 0</span>
-          <button id="btn-garage-back" class="btn btn-small" data-i18n="btnToMap">To Map</button>
+      <div class="garage-header">
+        <div class="garage-logo-wrap">
+          <div class="logo-holiday-wrap">
+            <svg class="logo-holiday-accent left" viewBox="0 0 64 48" aria-hidden="true">
+              <path d="M22 24 C10 18 4 10 8 4 C16 6 24 12 28 20 Z" fill="#15803d" stroke="#4ade80" stroke-width="1.6" />
+              <path d="M24 26 C12 28 4 34 6 42 C15 40 24 35 28 28 Z" fill="#166534" stroke="#4ade80" stroke-width="1.6" />
+              <path d="M28 22 C36 10 46 6 54 10 C48 18 40 24 30 26 Z" fill="#15803d" stroke="#4ade80" stroke-width="1.6" />
+              <circle cx="25" cy="24" r="5" fill="#ef4444" /><circle cx="32" cy="28" r="4.5" fill="#dc2626" /><circle cx="23" cy="31" r="4.2" fill="#ef4444" />
+              <circle cx="23.5" cy="22.5" r="1.4" fill="#fecaca" />
+            </svg>
+            <img id="garage-logo-img" class="garage-logo-img" data-logo-img src="assets/logos/logo_en.png" alt="Flying Formula">
+            <svg class="logo-holiday-accent right" viewBox="0 0 64 48" aria-hidden="true">
+              <path d="M22 24 C10 18 4 10 8 4 C16 6 24 12 28 20 Z" fill="#15803d" stroke="#4ade80" stroke-width="1.6" />
+              <path d="M24 26 C12 28 4 34 6 42 C15 40 24 35 28 28 Z" fill="#166534" stroke="#4ade80" stroke-width="1.6" />
+              <path d="M28 22 C36 10 46 6 54 10 C48 18 40 24 30 26 Z" fill="#15803d" stroke="#4ade80" stroke-width="1.6" />
+              <circle cx="25" cy="24" r="5" fill="#ef4444" /><circle cx="32" cy="28" r="4.5" fill="#dc2626" /><circle cx="23" cy="31" r="4.2" fill="#ef4444" />
+              <circle cx="23.5" cy="22.5" r="1.4" fill="#fecaca" />
+            </svg>
+          </div>
+        </div>
+        <div class="garage-top-right">
+          <div id="garage-coins" class="garage-coin-badge">
+            <svg class="garage-coin-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <circle cx="12" cy="12" r="10.5" fill="url(#garageCoinGrad)" stroke="#ffe58f" stroke-width="1.5" />
+              <circle cx="12" cy="12" r="7.5" fill="none" stroke="rgba(120,62,0,0.45)" stroke-width="1.2" />
+              <path d="M14.7 9.2A3.7 3.7 0 1 0 14.7 14.8" fill="none" stroke="#fff7d6" stroke-width="2.2" stroke-linecap="round" />
+              <defs>
+                <linearGradient id="garageCoinGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#ffe066" />
+                  <stop offset="55%" stop-color="#f5a623" />
+                  <stop offset="100%" stop-color="#c97208" />
+                </linearGradient>
+              </defs>
+            </svg>
+            <span id="garage-coins-val">0</span>
+          </div>
+          <button id="btn-garage-back" class="garage-map-btn" type="button">
+            <span data-i18n="btnToMap">To Map</span>
+            <span class="garage-map-chevrons" aria-hidden="true">
+              <svg viewBox="0 0 20 18" width="18" height="16" fill="none">
+                <path d="M3 2l6 7-6 7M10 2l6 7-6 7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+          </button>
         </div>
       </div>
-      <div id="garage-cards" class="garage-cards"></div>
+
+      <div class="garage-main">
+        <section id="garage-upgrades-panel" class="garage-panel-wrap" aria-label="Kart Upgrades">
+          <div class="garage-panel-tab" data-i18n="garagePanelTitle">Kart Upgrades</div>
+          <div class="garage-panel-body">
+            <div id="garage-cards" class="garage-cards"></div>
+          </div>
+        </section>
+      </div>
     </div>
 
     <!-- 5. IN-RACE HUD -->
@@ -1363,6 +2290,18 @@
           </div>
           <div id="tod-switcher" class="tod-switcher" role="group" aria-label="Time of Day" data-i18n-aria="settingsTimeOfDay"></div>
         </div>
+        <div class="setting-row setting-row-holiday">
+          <div class="setting-label-stack">
+            <label for="btn-toggle-holiday" data-i18n="settingsHolidayMode">Holiday Mode</label>
+            <span class="setting-desc" data-i18n="settingsHolidayDesc">Festive UI, snowy tracks, wreath rings &amp; holiday decor</span>
+          </div>
+          <button id="btn-toggle-holiday" class="holiday-switch" type="button" role="switch" aria-checked="false">
+            <span class="holiday-switch-track" aria-hidden="true">
+              <span class="holiday-switch-thumb"></span>
+            </span>
+            <span class="holiday-switch-state" data-i18n="holidayOff">Off</span>
+          </button>
+        </div>
         <div class="setting-row">
           <label for="set-bgm" data-i18n="settingsMusicVol">Music Volume</label>
           <input id="set-bgm" type="range" min="0" max="100" value="45">
@@ -1408,6 +2347,26 @@
         </div>
       </div>
     </div>
+
+    <!-- 10. CINEMATIC OVERLAYS (START INTRO, CONFETTI, FINISH BANNER, FADE CURTAIN) -->
+    <div id="cinematic-bars" aria-hidden="true">
+      <div class="cinematic-bar top"></div>
+      <div class="cinematic-bar bottom"></div>
+    </div>
+
+    <div id="cinematic-track-banner" aria-hidden="true">
+      <div id="cinematic-track-kicker" class="cinematic-track-kicker" data-i18n="cinematicStartGrid">STARTING GRID</div>
+      <h2 id="cinematic-track-name" class="cinematic-track-name">Cyber Metropolis</h2>
+      <div id="cinematic-track-sub" class="cinematic-track-sub">Neon skyline • 3 laps</div>
+    </div>
+
+    <canvas id="confetti-canvas" aria-hidden="true"></canvas>
+
+    <div id="finish-banner" aria-hidden="true">
+      <h1 id="finish-banner-text" class="finish-banner-text">VICTORY</h1>
+    </div>
+
+    <div id="screen-fade" aria-hidden="true"></div>
   </div>
 
   <script type="module" src="dist/bundle.js"></script>

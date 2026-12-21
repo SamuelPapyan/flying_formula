@@ -85,6 +85,7 @@ export interface TranslationDict {
   loadTracks: string;
   loadShaders: string;
   loadReady: string;
+  loadTrackPreparing: (trackName: string) => string;
 
   // Main menu
   menuBadge: string;
@@ -103,9 +104,11 @@ export interface TranslationDict {
 
   // Garage
   garageHeading: string;
+  garagePanelTitle: string;
   btnToMap: string;
   upgradeLvl: (lvl: number) => string;
   upgradeMax: string;
+  upgradeAction: string;
   upgradeBuy: (cost: number) => string;
   upgrades: Record<keyof UpgradeLevels, { title: string; desc: string }>;
 
@@ -129,6 +132,9 @@ export interface TranslationDict {
   raceBarFinish: string;
 
   // Race events & racers
+  cinematicStartGrid: string;
+  finishBannerVictory: string;
+  finishBannerDefeat: string;
   countdownGo: string;
   bannerBoost: string;
   bannerLiftoff: string;
@@ -157,6 +163,11 @@ export interface TranslationDict {
   settingsTimeOfDay: string;
   timeOfDayOptions: Record<TimeOfDayMode, string>;
   timeOfDayUtcBadge: (resolvedLabel: string) => string;
+  settingsHolidayMode: string;
+  settingsHolidayDesc: string;
+  holidayOn: string;
+  holidayOff: string;
+  holidayBadge: string;
   settingsMusicVol: string;
   settingsSfxVol: string;
   settingsSound: string;
@@ -195,6 +206,7 @@ const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     loadTracks: 'Building sky tracks...',
     loadShaders: 'Warming up 3D shaders...',
     loadReady: 'Ready to launch!',
+    loadTrackPreparing: (trackName) => `Preparing ${trackName}...`,
 
     menuBadge: '3D Sky Formula',
     menuSubtitle: 'Conquer tracks in the clouds, fly through rings, and finish first!',
@@ -215,9 +227,11 @@ const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     },
 
     garageHeading: 'Upgrade Garage',
+    garagePanelTitle: 'Kart Upgrades',
     btnToMap: 'To Map',
     upgradeLvl: (lvl) => `Lv. ${lvl}/5`,
     upgradeMax: 'Maxed',
+    upgradeAction: 'Upgrade',
     upgradeBuy: (cost) => `Upgrade • 🪙 ${cost}`,
     upgrades: {
       speed: {
@@ -252,6 +266,9 @@ const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     raceBarLap3: 'LAP 3',
     raceBarFinish: '🏁 FINISH',
 
+    cinematicStartGrid: 'STARTING GRID',
+    finishBannerVictory: 'VICTORY',
+    finishBannerDefeat: 'DEFEAT',
     countdownGo: 'GO!',
     bannerBoost: 'BOOST!',
     bannerLiftoff: 'LIFTOFF! CATCH THE RINGS!',
@@ -284,6 +301,11 @@ const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       night: 'Night',
     },
     timeOfDayUtcBadge: (resolvedLabel) => `UTC: ${resolvedLabel}`,
+    settingsHolidayMode: 'Holiday Mode',
+    settingsHolidayDesc: 'Festive UI, snowy tracks, wreath rings & holiday decor',
+    holidayOn: 'On',
+    holidayOff: 'Off',
+    holidayBadge: '❄️ Holiday Edition',
     settingsMusicVol: 'Music Volume',
     settingsSfxVol: 'SFX Volume',
     settingsSound: 'Sound',
@@ -320,6 +342,7 @@ const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     loadTracks: 'Построение небесных трасс...',
     loadShaders: 'Прогрев 3D-шейдеров...',
     loadReady: 'Готово к старту!',
+    loadTrackPreparing: (trackName) => `Загрузка: ${trackName}...`,
 
     menuBadge: '3D Воздушная Формула',
     menuSubtitle: 'Покори трассы в облаках, пролетай сквозь кольца и стань первым!',
@@ -340,9 +363,11 @@ const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     },
 
     garageHeading: 'Гараж улучшений',
+    garagePanelTitle: 'Улучшения карта',
     btnToMap: 'К карте',
     upgradeLvl: (lvl) => `Ур. ${lvl}/5`,
     upgradeMax: 'Максимум',
+    upgradeAction: 'Улучшить',
     upgradeBuy: (cost) => `Улучшить • 🪙 ${cost}`,
     upgrades: {
       speed: {
@@ -377,6 +402,9 @@ const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     raceBarLap3: 'КРУГ 3',
     raceBarFinish: '🏁 ФИНИШ',
 
+    cinematicStartGrid: 'СТАРТОВАЯ РЕШЁТКА',
+    finishBannerVictory: 'ПОБЕДА',
+    finishBannerDefeat: 'ПОРАЖЕНИЕ',
     countdownGo: 'СТАРТ!',
     bannerBoost: 'УСКОРЕНИЕ!',
     bannerLiftoff: 'ВЗЛЁТ! ЛОВИ КОЛЬЦА!',
@@ -409,6 +437,11 @@ const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       night: 'Ночь',
     },
     timeOfDayUtcBadge: (resolvedLabel) => `UTC: ${resolvedLabel}`,
+    settingsHolidayMode: 'Праздничный режим',
+    settingsHolidayDesc: 'Праздничный интерфейс, снег, венки-кольца и декор трасс',
+    holidayOn: 'Вкл',
+    holidayOff: 'Выкл',
+    holidayBadge: '❄️ Праздничное издание',
     settingsMusicVol: 'Громкость музыки',
     settingsSfxVol: 'Громкость эффектов',
     settingsSound: 'Звук',
@@ -445,6 +478,7 @@ const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     loadTracks: 'Երկնային ուղիների կառուցում...',
     loadShaders: '3D շեյդերների նախապատրաստում...',
     loadReady: 'Պատրաստ է մեկնարկին!',
+    loadTrackPreparing: (trackName) => `Բեռնում՝ ${trackName}...`,
 
     menuBadge: '3D Երկնային Ֆորմուլա',
     menuSubtitle: 'Նվաճիր ամպերի ուղիները, թռիր օղակների միջով և դարձիր առաջինը։',
@@ -465,9 +499,11 @@ const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     },
 
     garageHeading: 'Բարելավումների ավտոտնակ',
+    garagePanelTitle: 'Քարթի բարելավում',
     btnToMap: 'Քարտեզ',
     upgradeLvl: (lvl) => `Մակ. ${lvl}/5`,
     upgradeMax: 'Առավելագույն',
+    upgradeAction: 'Բարելավել',
     upgradeBuy: (cost) => `Բարելավել • 🪙 ${cost}`,
     upgrades: {
       speed: {
@@ -502,6 +538,9 @@ const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
     raceBarLap3: 'ՇՐՋԱՆ 3',
     raceBarFinish: '🏁 ԱՎԱՐՏ',
 
+    cinematicStartGrid: 'ՄԵԿՆԱՐԿԱՅԻՆ ԳԻԾ',
+    finishBannerVictory: 'ՀԱՂԹԱՆԱԿ',
+    finishBannerDefeat: 'ՊԱՐՏՈՒԹՅՈՒՆ',
     countdownGo: 'ՄԵԿՆԱՐԿ!',
     bannerBoost: 'ԱՐԱԳԱՑՈՒՄ!',
     bannerLiftoff: 'ԹՌԻՉՔ! ԲՌՆԻՐ ՕՂԱԿՆԵՐԸ!',
@@ -534,6 +573,11 @@ const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       night: 'Գիշեր',
     },
     timeOfDayUtcBadge: (resolvedLabel) => `UTC: ${resolvedLabel}`,
+    settingsHolidayMode: 'Տոնական ռեժիմ',
+    settingsHolidayDesc: 'Տոնական ինտերֆեյս, ձյուն, պսակ-օղակներ և զարդարանք',
+    holidayOn: 'Միաց.',
+    holidayOff: 'Անջ.',
+    holidayBadge: '❄️ Տոնական թողարկում',
     settingsMusicVol: 'Երաժշտության ձայն',
     settingsSfxVol: 'Էֆեկտների ձայն',
     settingsSound: 'Ձայն',

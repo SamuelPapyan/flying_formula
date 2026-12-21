@@ -20,6 +20,7 @@ export interface SettingsData {
   muted: boolean;
   language: LanguageCode;
   timeOfDay: TimeOfDayMode;
+  holidayMode: boolean;
 }
 
 export interface LeaderboardEntry {
@@ -80,9 +81,11 @@ export interface GameHandle {
   state: {
     screen: 'title' | 'playing' | 'gameover';
     uiScreen: ScreenName;
+    cinematicPhase: 'none' | 'loading' | 'intro' | 'countdown' | 'racing' | 'finish';
     language: LanguageCode;
     timeOfDay: TimeOfDayMode;
     resolvedTimeOfDay: ResolvedTimeOfDay;
+    holidayMode: boolean;
     trackId: TrackId;
     score: number;
     lives: number;
@@ -104,6 +107,8 @@ export interface GameHandle {
   openScreen(screen: ScreenName): void;
   setLanguage(lang: LanguageCode): void;
   setTimeOfDay(mode: TimeOfDayMode): void;
+  setHolidayMode(enabled: boolean): void;
+  finishRaceNow?(victory?: boolean): void;
 }
 
 declare global {

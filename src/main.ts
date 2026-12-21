@@ -8,6 +8,7 @@ import { loadPlayerSave, persistPlayerSave, attachAutoSave, createDefaultSave } 
 import { warmupShaders } from './shaderWarmup';
 import { getLanguage, setLanguage, t } from './i18n';
 import { readStoredTimeOfDay, resolveTimeOfDay, writeStoredTimeOfDay } from './atmosphere';
+import { readStoredHolidayMode, setHolidayModeState } from './holiday';
 import type {
   LanguageCode,
   RaceResult,
@@ -34,6 +35,12 @@ class FlyingFormulaApp {
   private keys = new Set<string>();
   private lastResult: RaceResult | null = null;
   private menuDemoKarts: THREE.Group[] = [];
+  private raceTransition: {
+    trackId: TrackId;
+    phase: 'loading' | 'fade_in_black' | 'fade_out_black';
+    timer: number;
+    built: boolean;
+  } | null = null;
 
   constructor() {
     const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -48,6 +55,7 @@ class FlyingFormulaApp {
       onUpdateSettings: (bgm, sfx, muted) => this.updateSettings(bgm, sfx, muted),
       onChangeLanguage: (lang) => this.changeLanguage(lang),
       onChangeTimeOfDay: (mode) => this.changeTimeOfDay(mode),
+      onChangeHolidayMode: (enabled) => this.changeHolidayMode(enabled),
       onPauseToggle: (p) => {
         this.paused = p;
         if (p) this.audio.updateEngine(false, 0, false, false);
@@ -59,12 +67,32 @@ class FlyingFormulaApp {
     this.race = new RaceSimulation(this.world, this.audio, {
       onCountdown: (txt) => this.ui.setCountdown(txt),
       onBanner: (txt) => this.ui.showBanner(txt),
+      onHideTrackBanner: () => this.ui.showTrackIntroBanner(null),
+      onIntroComplete: () => {
+        this.ui.showTrackIntroBanner(null);
+        this.ui.setCinematicBars(false);
+        this.ui.setHudCinematicMode(false);
+      },
+      onFinishCinematicStart: () => {
+        this.ui.setCountdown('');
+        this.ui.setHudCinematicMode(true);
+        this.ui.setCinematicBars(true);
+        this.ui.startConfetti();
+      },
+      onShowFinishBanner: (victory) => {
+        this.ui.showFinishBanner(victory);
+      },
+      onConfettiBurst: () => {
+        this.ui.burstConfettiSides();
+      },
       onFinish: (res) => this.handleRaceFinish(res),
     });
 
-    // Apply initial language & time of day (from localStorage or defaults)
+    // Apply initial language, time of day, and holiday mode (from localStorage or defaults)
     this.world.setTimeOfDay(this.save.settings.timeOfDay);
+    this.world.setHolidayMode(this.save.settings.holidayMode, getLanguage());
     this.ui.applyLanguage(getLanguage(), this.save);
+    this.ui.applyHolidayMode(this.save.settings.holidayMode, getLanguage());
 
     this.bindInput();
     this.registerWindowHandle();
@@ -75,8 +103,10 @@ class FlyingFormulaApp {
     this.save = await loadPlayerSave();
     setLanguage(this.save.settings.language);
     this.world.setTimeOfDay(this.save.settings.timeOfDay);
+    this.world.setHolidayMode(this.save.settings.holidayMode, this.save.settings.language);
     this.world.refreshPlasmaLanguage(this.save.settings.language);
     this.ui.applyLanguage(this.save.settings.language, this.save);
+    this.ui.applyHolidayMode(this.save.settings.holidayMode, this.save.settings.language);
     this.ui.syncSaveToUI(this.save);
     attachAutoSave(() => this.save);
 
@@ -122,7 +152,18 @@ class FlyingFormulaApp {
     }
   }
 
+  private clearCinematicOverlays(): void {
+    this.raceTransition = null;
+    this.ui.setFadeOpacity(0);
+    this.ui.setCinematicBars(false);
+    this.ui.setHudCinematicMode(false);
+    this.ui.showTrackIntroBanner(null);
+    this.ui.showFinishBanner(null);
+    this.ui.stopConfetti();
+  }
+
   openScreen(next: ScreenName): void {
+    this.clearCinematicOverlays();
     this.screen = next;
     this.paused = false;
     this.ui.showScreen(next);
@@ -151,6 +192,7 @@ class FlyingFormulaApp {
   }
 
   startTrack(trackId: TrackId = 'cyber'): void {
+    this.clearCinematicOverlays();
     this.currentTrackId = trackId;
     this.lastResult = null;
     this.paused = false;
@@ -159,26 +201,20 @@ class FlyingFormulaApp {
     this.world.trackGroup.visible = true;
     this.world.dynamicGroup.visible = true;
     this.world.setBaseFogDensity(0.00105);
+    this.audio.updateEngine(false, 0, false, false);
 
+    // Begin pre-race loading bar + smooth black fade-out transition into the Start Cinematic
     this.screen = 'playing';
-    this.ui.showScreen('playing');
+    this.ui.showScreen('loading');
     this.ui.setCountdown('');
-    this.race.startRace(trackId, this.save.upgrades);
-    const player = this.race.getPlayer();
-    const layout = this.race.layout;
-    if (player && layout) {
-      this.ui.updateRaceHud(
-        this.currentTrackId,
-        player,
-        this.race.getPlayerPlace(),
-        player.lap,
-        layout.config.laps,
-        this.race.coinsCollected,
-        this.race.getPlayerProgress(),
-        this.race.racers,
-        this.race.getTotalRaceLength(),
-      );
-    }
+    const trackName = t().tracks[trackId].name;
+    this.ui.setLoadingProgress(0.05, t().loadTrackPreparing(trackName));
+    this.raceTransition = {
+      trackId,
+      phase: 'loading',
+      timer: 0,
+      built: false,
+    };
     this.syncWindowState();
   }
 
@@ -228,6 +264,18 @@ class FlyingFormulaApp {
     void persistPlayerSave(this.save);
   }
 
+  changeHolidayMode(enabled: boolean): void {
+    this.save.settings = {
+      ...this.save.settings,
+      holidayMode: enabled,
+    };
+    setHolidayModeState(enabled);
+    this.world.setHolidayMode(enabled, this.save.settings.language);
+    this.ui.applyHolidayMode(enabled, this.save.settings.language);
+    this.syncWindowState();
+    void persistPlayerSave(this.save);
+  }
+
   private handleRaceFinish(res: RaceResult): void {
     this.lastResult = res;
     this.screen = 'results';
@@ -240,6 +288,8 @@ class FlyingFormulaApp {
     }
     if (res.victory) lb.wins += 1;
 
+    this.ui.showFinishBanner(null);
+    this.ui.setCinematicBars(false);
     this.ui.syncSaveToUI(this.save);
     this.ui.showResults(res);
     this.audio.updateEngine(false, 0, false, false);
@@ -254,7 +304,7 @@ class FlyingFormulaApp {
         e.preventDefault();
       }
       this.keys.add(e.code);
-      if (e.code === 'Escape' && this.screen === 'playing') {
+      if (e.code === 'Escape' && this.screen === 'playing' && !this.raceTransition && !this.race.finishCinematicActive) {
         this.paused = !this.paused;
         if (this.paused) {
           this.audio.updateEngine(false, 0, false, false);
@@ -297,6 +347,7 @@ class FlyingFormulaApp {
 
   private stepSimulation(dt: number): void {
     this.elapsed += dt;
+    this.ui.stepConfetti(dt);
 
     if (this.save.settings.timeOfDay === 'default' && this.elapsed - this.lastRealtimeCheck >= 5) {
       this.lastRealtimeCheck = this.elapsed;
@@ -306,6 +357,71 @@ class FlyingFormulaApp {
     }
 
     if (this.screen === 'playing' && !this.paused) {
+      // Handle pre-race loading bar + smooth black fade-out transition into Start Cinematic
+      if (this.raceTransition) {
+        const tr = this.raceTransition;
+        tr.timer += dt;
+        const trackName = t().tracks[tr.trackId].name;
+
+        if (tr.phase === 'loading') {
+          if (!tr.built) {
+            if (!this.world.hasModels()) {
+              this.syncWindowState();
+              return;
+            }
+            tr.built = true;
+            this.race.startRace(tr.trackId, this.save.upgrades);
+          }
+          const loadDur = 0.85;
+          const frac = Math.min(1, 0.08 + (tr.timer / loadDur) * 0.92);
+          this.ui.setLoadingProgress(frac, t().loadTrackPreparing(trackName));
+          if (tr.timer >= loadDur) {
+            tr.phase = 'fade_in_black';
+            tr.timer = 0;
+          }
+          this.syncWindowState();
+          return;
+        } else if (tr.phase === 'fade_in_black') {
+          const fadeInDur = 0.3;
+          const alpha = Math.min(1, tr.timer / fadeInDur);
+          this.ui.setFadeOpacity(alpha);
+          if (tr.timer >= fadeInDur) {
+            this.ui.showScreen('playing');
+            this.ui.setHudCinematicMode(true);
+            this.ui.setCinematicBars(true);
+            this.ui.showTrackIntroBanner(tr.trackId);
+            const player = this.race.getPlayer();
+            const layout = this.race.layout;
+            if (player && layout) {
+              this.ui.updateRaceHud(
+                this.currentTrackId,
+                player,
+                this.race.getPlayerPlace(),
+                player.lap,
+                layout.config.laps,
+                this.race.coinsCollected,
+                this.race.getPlayerProgress(),
+                this.race.racers,
+                this.race.getTotalRaceLength(),
+              );
+            }
+            tr.phase = 'fade_out_black';
+            tr.timer = 0;
+          }
+          this.syncWindowState();
+          return;
+        } else if (tr.phase === 'fade_out_black') {
+          const fadeOutDur = 0.55;
+          const alpha = Math.max(0, 1 - tr.timer / fadeOutDur);
+          this.ui.setFadeOpacity(alpha);
+          if (tr.timer >= fadeOutDur) {
+            this.ui.setFadeOpacity(0);
+            this.raceTransition = null;
+          }
+          // Fall through so the Start Cinematic is already gliding smoothly as the black screen fades out!
+        }
+      }
+
       const steer = this.getSteerInput();
       this.race.step(dt, steer, this.elapsed);
       const player = this.race.getPlayer();
@@ -324,12 +440,23 @@ class FlyingFormulaApp {
           this.race.getTotalRaceLength(),
         );
       }
+    } else if (this.screen === 'results') {
+      // Keep celebratory camera & world effects gently alive behind results modal
+      this.world.updateEffects(dt, this.elapsed);
     } else if (this.screen === 'garage') {
       if (this.world.garageKart) {
-        this.world.garageKart.rotation.y += dt * 0.75;
+        this.world.garageKart.rotation.y += dt * 0.55;
       }
-      this.world.camera.position.set(0, 2.9, 7.6);
-      this.world.camera.lookAt(0, 0.9, 0);
+      const isWide = this.world.camera.aspect >= 1.12;
+      if (isWide) {
+        // Offset camera/target slightly left so the kart & holographic pedestal frame
+        // cleanly in the open center-right hangar bay beside the left-hand KART UPGRADES panel
+        this.world.camera.position.set(-1.35, 2.55, 8.8);
+        this.world.camera.lookAt(-2.15, 1.05, -0.4);
+      } else {
+        this.world.camera.position.set(0, 3.1, 9.6);
+        this.world.camera.lookAt(0, 1.0, 0);
+      }
       this.world.sunLight.position.set(8, 14, 10);
       this.world.sunLight.target.position.set(0, 0, 0);
       this.world.updateEffects(dt, this.elapsed);
@@ -366,6 +493,15 @@ class FlyingFormulaApp {
     requestAnimationFrame((t) => this.loop(t));
   }
 
+  private getCinematicPhase(): 'none' | 'loading' | 'intro' | 'countdown' | 'racing' | 'finish' {
+    if (this.screen !== 'playing') return 'none';
+    if (this.raceTransition && this.raceTransition.phase !== 'fade_out_black') return 'loading';
+    if (this.race.introActive) return 'intro';
+    if (!this.race.raceStarted) return 'countdown';
+    if (this.race.finishCinematicActive) return 'finish';
+    return 'racing';
+  }
+
   private syncWindowState(): void {
     if (!window.game) return;
     const player = this.race.getPlayer();
@@ -380,9 +516,11 @@ class FlyingFormulaApp {
     window.game.state = {
       screen: mappedScreen,
       uiScreen: this.screen,
+      cinematicPhase: this.getCinematicPhase(),
       language: this.save.settings.language,
       timeOfDay: this.save.settings.timeOfDay,
       resolvedTimeOfDay: this.world.getResolvedTimeOfDay(),
+      holidayMode: this.save.settings.holidayMode,
       trackId: this.currentTrackId,
       score: this.lastResult?.totalScore ?? this.race.coinsCollected * 35,
       lives: player ? Math.ceil(player.integrity / 34) : 3,
@@ -407,13 +545,16 @@ class FlyingFormulaApp {
 
   private registerWindowHandle(): void {
     const initialTod = readStoredTimeOfDay();
+    const initialHoliday = readStoredHolidayMode();
     window.game = {
       state: {
         screen: 'title',
         uiScreen: 'loading',
+        cinematicPhase: 'none',
         language: getLanguage(),
         timeOfDay: initialTod,
         resolvedTimeOfDay: resolveTimeOfDay(initialTod),
+        holidayMode: initialHoliday,
         trackId: 'cyber',
         score: 0,
         lives: 3,
@@ -452,6 +593,21 @@ class FlyingFormulaApp {
       },
       setTimeOfDay: (mode: TimeOfDayMode) => {
         this.changeTimeOfDay(mode);
+      },
+      setHolidayMode: (enabled: boolean) => {
+        this.changeHolidayMode(enabled);
+      },
+      finishRaceNow: (victory = true) => {
+        if (this.raceTransition) {
+          if (!this.raceTransition.built) {
+            this.race.startRace(this.raceTransition.trackId, this.save.upgrades);
+          }
+          this.raceTransition = null;
+          this.ui.setFadeOpacity(0);
+          this.ui.showScreen('playing');
+        }
+        this.race.forceFinishForTest(victory);
+        this.syncWindowState();
       },
     };
   }

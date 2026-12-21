@@ -15,6 +15,16 @@ import { buildNeoOasisScenery, updateOasisPlasmaLogoLanguage } from './neoOasis'
 import { buildPortalHubScenery, updatePortalPlasmaLogoLanguage } from './portalHub';
 import { getTrackAtmosphere, readStoredTimeOfDay, resolveTimeOfDay } from './atmosphere';
 import { t } from './i18n';
+import { preloadLogos } from './logos';
+import {
+  buildGarageHolidayDecorations,
+  buildTrackHolidayDecorations,
+  createChristmasWreathVisual,
+  createSnowfallSystem,
+  readStoredHolidayMode,
+  setHolidayModeState,
+  type SnowfallSystem,
+} from './holiday';
 import type { LanguageCode, ResolvedTimeOfDay, TimeOfDayMode, TrackConfig } from './types';
 
 export interface LoadedModels {
@@ -48,10 +58,26 @@ export interface SparkBurst {
   maxLife: number;
 }
 
+export interface ConfettiBurst {
+  mesh: THREE.InstancedMesh;
+  positions: Float32Array;
+  velocities: Float32Array;
+  rotations: Float32Array;
+  rotSpeeds: Float32Array;
+  count: number;
+  life: number;
+  maxLife: number;
+}
+
 interface FloatingObstacleAnim {
   root: THREE.Object3D;
   baseY: number;
   phase: number;
+}
+
+interface RingVisualPair {
+  normal: THREE.Group;
+  wreath: THREE.Group;
 }
 
 export class WorldRenderer {
@@ -87,6 +113,8 @@ export class WorldRenderer {
   public boostMeshes: THREE.Mesh[] = [];
   public debris: DebrisPiece[] = [];
   public sparks: SparkBurst[] = [];
+  public confettiBursts: ConfettiBurst[] = [];
+  private confettiDummy = new THREE.Object3D();
 
   private floatingObstacles: FloatingObstacleAnim[] = [];
   private animatedScenery: AnimatedSceneryItem[] = [];
@@ -95,9 +123,16 @@ export class WorldRenderer {
   private skyMesh: THREE.Mesh;
   private resizeHandler: () => void;
   private currentTrackConfig: TrackConfig | null = null;
+  private lastLayout: TrackLayout | null = null;
   private timeOfDayMode: TimeOfDayMode = readStoredTimeOfDay();
   private resolvedTimeOfDay: ResolvedTimeOfDay = resolveTimeOfDay(this.timeOfDayMode);
   private baseFogDensity = 0.00105;
+  private holidayMode: boolean = readStoredHolidayMode();
+  private ringVisualPairs: RingVisualPair[] = [];
+  private holidayTrackGroup: THREE.Group | null = null;
+  private holidayGarageGroup: THREE.Group | null = null;
+  private holidayGarageUpdater: ((dt: number, elapsed: number) => void) | null = null;
+  private snowfall: SnowfallSystem;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -253,6 +288,11 @@ export class WorldRenderer {
     this.garageGroup.visible = false;
     this.scene.add(this.garageGroup);
 
+    // Snowfall particle system (only visible when Holiday Mode is ON and outside garage)
+    this.snowfall = createSnowfallSystem();
+    this.snowfall.points.visible = this.holidayMode;
+    this.scene.add(this.snowfall.points);
+
     // Handle context loss gracefully
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
@@ -286,7 +326,10 @@ export class WorldRenderer {
     ]);
 
     onProgress(0.58, t().loadTextures);
-    const roadTexture = await texLoader.loadAsync('assets/textures/track_road.jpg');
+    const [roadTexture] = await Promise.all([
+      texLoader.loadAsync('assets/textures/track_road.jpg'),
+      preloadLogos(),
+    ]);
     roadTexture.colorSpace = THREE.SRGBColorSpace;
     roadTexture.wrapS = THREE.RepeatWrapping;
     roadTexture.wrapT = THREE.RepeatWrapping;
@@ -303,6 +346,10 @@ export class WorldRenderer {
     return this.models;
   }
 
+  hasModels(): boolean {
+    return this.models !== null;
+  }
+
   getModels(): LoadedModels {
     if (!this.models) throw new Error('Assets not loaded yet');
     return this.models;
@@ -312,32 +359,221 @@ export class WorldRenderer {
     if (!this.models) return;
     this.garageGroup.clear();
 
-    const baseGeo = new THREE.CylinderGeometry(4.4, 4.9, 0.55, 36);
-    const baseMat = new THREE.MeshStandardMaterial({
-      color: 0x161a36,
-      metalness: 0.75,
+    // Shared hangar materials
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x161d34,
+      metalness: 0.68,
+      roughness: 0.28,
+    });
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0x1c2440,
+      metalness: 0.62,
+      roughness: 0.38,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0x2c3658,
+      metalness: 0.78,
       roughness: 0.25,
     });
-    const base = new THREE.Mesh(baseGeo, baseMat);
-    base.position.set(0, -0.28, 0);
-    base.receiveShadow = true;
-    this.garageGroup.add(base);
-
-    const ringGeo = new THREE.TorusGeometry(4.45, 0.1, 12, 48);
-    const ringMat = new THREE.MeshStandardMaterial({
-      color: 0x2cf4ff,
+    const cyanGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x7ef9ff,
       emissive: 0x2cf4ff,
-      emissiveIntensity: 2.2,
+      emissiveIntensity: 2.3,
+      roughness: 0.15,
     });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.03;
-    this.garageGroup.add(ring);
+    const magentaGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xff75c3,
+      emissive: 0xff3ca6,
+      emissiveIntensity: 1.6,
+      roughness: 0.2,
+    });
 
+    // 1. Sleek metallic hangar deck floor
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(54, 34), floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(-1, -0.44, -2);
+    floor.receiveShadow = true;
+    this.garageGroup.add(floor);
+
+    // Subtle floor accent strips leading to the turntable
+    for (const zOff of [-5.8, 4.6]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(28, 0.03, 0.14), cyanGlowMat);
+      strip.position.set(-1, -0.42, zOff);
+      this.garageGroup.add(strip);
+    }
+
+    // 2. Multi-tiered Holographic Turntable Pedestal (matching reference)
+    const outerStep = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.55, 5.15, 0.22, 48),
+      trimMat,
+    );
+    outerStep.position.set(0, -0.33, 0);
+    outerStep.receiveShadow = true;
+    this.garageGroup.add(outerStep);
+
+    const midStep = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.85, 4.25, 0.22, 48),
+      wallMat,
+    );
+    midStep.position.set(0, -0.14, 0);
+    midStep.receiveShadow = true;
+    this.garageGroup.add(midStep);
+
+    const holoDiscMat = new THREE.MeshStandardMaterial({
+      color: 0x1a3f5c,
+      emissive: 0x1cc8e8,
+      emissiveIntensity: 0.28,
+      metalness: 0.55,
+      roughness: 0.24,
+    });
+    const holoDisc = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.38, 3.45, 0.08, 48),
+      holoDiscMat,
+    );
+    holoDisc.position.set(0, -0.01, 0);
+    holoDisc.receiveShadow = true;
+    this.garageGroup.add(holoDisc);
+
+    // Inner bright glowing cyan ring & outer thin neon ring
+    const pedestalRingMat = new THREE.MeshStandardMaterial({
+      color: 0x7ef9ff,
+      emissive: 0x2cf4ff,
+      emissiveIntensity: 1.45,
+      roughness: 0.15,
+    });
+    const innerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(3.52, 0.09, 14, 64),
+      pedestalRingMat,
+    );
+    innerRing.rotation.x = Math.PI / 2;
+    innerRing.position.y = 0.02;
+    this.garageGroup.add(innerRing);
+
+    const outerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(4.58, 0.045, 10, 64),
+      pedestalRingMat,
+    );
+    outerRing.rotation.x = Math.PI / 2;
+    outerRing.position.y = -0.22;
+    this.garageGroup.add(outerRing);
+
+    // Subtle translucent holographic light aura rising around pedestal rim
+    const curtainMat = new THREE.MeshBasicMaterial({
+      color: 0x2cf4ff,
+      transparent: true,
+      opacity: 0.045,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const curtain = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.52, 3.52, 1.15, 48, 1, true),
+      curtainMat,
+    );
+    curtain.position.set(0, 0.58, 0);
+    this.garageGroup.add(curtain);
+
+    // 3. Panoramic Beveled Hangar Window Wall behind the kart (z = -9.5)
+    // Leaves a wide panoramic viewport open to the sunset sky dome!
+    const winZ = -9.6;
+    const winW = 19.5;
+    const winH = 8.4;
+    const wallCenterX = -0.8;
+
+    // Bottom sill wall
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(46, 2.4, 1.6), wallMat);
+    sill.position.set(wallCenterX, 0.45, winZ);
+    this.garageGroup.add(sill);
+
+    // Top lintel & hangar ceiling canopy
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(46, 5.2, 2.0), wallMat);
+    lintel.position.set(wallCenterX, winH + 2.6, winZ);
+    this.garageGroup.add(lintel);
+
+    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(54, 24), wallMat);
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.set(wallCenterX, 9.6, -1.5);
+    this.garageGroup.add(ceiling);
+
+    // Left & right side bulkhead walls flanking the panoramic window
+    const leftBulk = new THREE.Mesh(new THREE.BoxGeometry(14, 14, 2.0), wallMat);
+    leftBulk.position.set(wallCenterX - winW * 0.5 - 7, 4.8, winZ);
+    this.garageGroup.add(leftBulk);
+
+    const rightBulk = new THREE.Mesh(new THREE.BoxGeometry(14, 14, 2.0), wallMat);
+    rightBulk.position.set(wallCenterX + winW * 0.5 + 7, 4.8, winZ);
+    this.garageGroup.add(rightBulk);
+
+    // Angled octagonal window corner bevels (top-left, top-right, bottom-left, bottom-right)
+    const bevelGeo = new THREE.BoxGeometry(3.8, 0.9, 1.85);
+    const bevelSpecs: Array<[number, number, number]> = [
+      [wallCenterX - winW * 0.5 + 0.9, winH - 0.1, Math.PI / 4],
+      [wallCenterX + winW * 0.5 - 0.9, winH - 0.1, -Math.PI / 4],
+      [wallCenterX - winW * 0.5 + 0.9, 1.9, -Math.PI / 4],
+      [wallCenterX + winW * 0.5 - 0.9, 1.9, Math.PI / 4],
+    ];
+    for (const [bx, by, rotZ] of bevelSpecs) {
+      const bMesh = new THREE.Mesh(bevelGeo, trimMat);
+      bMesh.position.set(bx, by, winZ);
+      bMesh.rotation.z = rotZ;
+      this.garageGroup.add(bMesh);
+    }
+
+    // Glowing cyan ceiling light bars & subtle magenta window frame accent
+    for (const lx of [-6.5, 0.5, 7.5]) {
+      const lightBar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 12), cyanGlowMat);
+      lightBar.position.set(lx, 9.45, -2.5);
+      this.garageGroup.add(lightBar);
+    }
+    const sillTrim = new THREE.Mesh(new THREE.BoxGeometry(winW - 1.4, 0.1, 0.16), magentaGlowMat);
+    sillTrim.position.set(wallCenterX, 1.68, winZ + 0.85);
+    this.garageGroup.add(sillTrim);
+
+    // 4. Exterior Sky Track Vista visible through the panoramic window
+    const vistaGroup = new THREE.Group();
+    const rampMat = new THREE.MeshStandardMaterial({
+      color: 0x383e66,
+      metalness: 0.55,
+      roughness: 0.42,
+    });
+    // Rising sky-stair / launch ramp silhouette outside on the left-center of the window
+    for (let i = 0; i < 12; i++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.48, 1.5), rampMat);
+      step.position.set(-7.5 + i * 0.55, 1.2 + i * 0.52, -26 - i * 1.1);
+      vistaGroup.add(step);
+    }
+    // Floating sky track bridge & glowing portal arch in the sunset clouds
+    const skyBridge = new THREE.Mesh(new THREE.BoxGeometry(11, 0.6, 3.2), rampMat);
+    skyBridge.position.set(2.5, 7.6, -40);
+    skyBridge.rotation.y = -0.35;
+    vistaGroup.add(skyBridge);
+
+    const vistaRing = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.18, 10, 32), cyanGlowMat);
+    vistaRing.position.set(3.2, 9.8, -39);
+    vistaRing.rotation.y = -0.35;
+    vistaGroup.add(vistaRing);
+
+    // Distant floating sky grandstand visible on the right side of the panoramic window
+    const distantStand = this.models.grandstandScene.clone(true);
+    distantStand.position.set(13.5, 4.2, -35);
+    distantStand.scale.setScalar(0.55);
+    distantStand.rotation.y = -0.65;
+    vistaGroup.add(distantStand);
+    this.garageGroup.add(vistaGroup);
+
+    // 5. Player's Hero Flying Kart centered on the holographic turntable
     const visual = this.createKartVisual(0xff2e63, 0x2cf4ff);
-    visual.root.position.set(0, 0.12, 0);
+    visual.root.position.set(0, 0.16, 0);
+    visual.root.rotation.y = -0.62;
     this.garageKart = visual.root;
     this.garageGroup.add(visual.root);
+
+    // 6. Toggleable 3D Holiday Hangar Decorations (trees, gifts, candy canes, garlands, sparkles)
+    const holidayGarage = buildGarageHolidayDecorations();
+    holidayGarage.group.visible = this.holidayMode;
+    this.holidayGarageGroup = holidayGarage.group;
+    this.holidayGarageUpdater = holidayGarage.update;
+    this.garageGroup.add(holidayGarage.group);
   }
 
   createKartVisual(paintHex: number, glowHex: number): KartVisual {
@@ -407,6 +643,7 @@ export class WorldRenderer {
   buildTrackScene(layout: TrackLayout): void {
     const cfg = layout.config;
     this.clearTrackScene();
+    this.lastLayout = layout;
     this.applyTrackTheme(cfg);
 
     const models = this.getModels();
@@ -589,8 +826,18 @@ export class WorldRenderer {
     for (const ring of layout.rings) {
       const sample = sampleTrack(cfg, ring.s);
       const g = new THREE.Group();
-      g.add(new THREE.Mesh(outerRingGeo, outerRingMat));
-      g.add(new THREE.Mesh(innerRingGeo, innerRingMat));
+
+      const normalVisual = new THREE.Group();
+      normalVisual.add(new THREE.Mesh(outerRingGeo, outerRingMat));
+      normalVisual.add(new THREE.Mesh(innerRingGeo, innerRingMat));
+      normalVisual.visible = !this.holidayMode;
+
+      const wreathVisual = createChristmasWreathVisual();
+      wreathVisual.visible = this.holidayMode;
+
+      g.add(normalVisual, wreathVisual);
+      this.ringVisualPairs.push({ normal: normalVisual, wreath: wreathVisual });
+
       g.position.copy(sample.pos).addScaledVector(sample.right, ring.lateral);
       g.position.y += ring.altitude;
       g.lookAt(g.position.clone().add(sample.tangent));
@@ -808,6 +1055,12 @@ export class WorldRenderer {
         }
       }
     }
+
+    // 9. Holiday Track Decorations (built when Holiday Mode is ON; lazily built on live toggle)
+    if (this.holidayMode) {
+      this.holidayTrackGroup = buildTrackHolidayDecorations(layout);
+      this.trackGroup.add(this.holidayTrackGroup);
+    }
   }
 
   resetCoinsVisual(): void {
@@ -838,6 +1091,35 @@ export class WorldRenderer {
 
   getResolvedTimeOfDay(): ResolvedTimeOfDay {
     return this.resolvedTimeOfDay;
+  }
+
+  /**
+   * Toggles Holiday Mode live across active track decorations, wreath rings,
+   * snowfall particles, garage hangar decor, and track plasma screen logos.
+   */
+  setHolidayMode(enabled: boolean, lang: LanguageCode): void {
+    this.holidayMode = enabled;
+    setHolidayModeState(enabled);
+
+    for (const pair of this.ringVisualPairs) {
+      pair.normal.visible = !enabled;
+      pair.wreath.visible = enabled;
+    }
+
+    if (enabled && !this.holidayTrackGroup && this.lastLayout) {
+      this.holidayTrackGroup = buildTrackHolidayDecorations(this.lastLayout);
+      this.trackGroup.add(this.holidayTrackGroup);
+    }
+    if (this.holidayTrackGroup) {
+      this.holidayTrackGroup.visible = enabled;
+    }
+
+    if (this.holidayGarageGroup) {
+      this.holidayGarageGroup.visible = enabled;
+    }
+
+    this.snowfall.points.visible = enabled && !this.garageGroup.visible;
+    this.refreshPlasmaLanguage(lang);
   }
 
   /**
@@ -947,6 +1229,76 @@ export class WorldRenderer {
     });
   }
 
+  spawnVictoryConfetti(centerPos: THREE.Vector3, rightVec: THREE.Vector3, halfW = 10.5): void {
+    const count = 90;
+    const geo = new THREE.PlaneGeometry(0.42, 0.22);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.98,
+    });
+    const mesh = new THREE.InstancedMesh(geo, mat, count);
+    mesh.frustumCulled = false;
+
+    const palette = [0xffd147, 0xff3ca6, 0x2cf4ff, 0x22e58a, 0xff7b2e, 0xffffff, 0xb34dff];
+    const col = new THREE.Color();
+    const positions = new Float32Array(count * 3);
+    const velocities = new Float32Array(count * 3);
+    const rotations = new Float32Array(count * 3);
+    const rotSpeeds = new Float32Array(count * 3);
+
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const lateralOffset = side * (halfW * 0.72 + (Math.random() - 0.5) * 2.4);
+      const px = centerPos.x + rightVec.x * lateralOffset + (Math.random() - 0.5) * 4.0;
+      const py = centerPos.y + 0.8 + Math.random() * 1.4;
+      const pz = centerPos.z + rightVec.z * lateralOffset + (Math.random() - 0.5) * 4.0;
+
+      positions[i * 3] = px;
+      positions[i * 3 + 1] = py;
+      positions[i * 3 + 2] = pz;
+
+      // Shoot inward & high into the air from both left and right sides of the track
+      const inward = -side * (4.5 + Math.random() * 8.5);
+      velocities[i * 3] = rightVec.x * inward + (Math.random() - 0.5) * 5.0;
+      velocities[i * 3 + 1] = 10.0 + Math.random() * 10.5;
+      velocities[i * 3 + 2] = rightVec.z * inward + (Math.random() - 0.5) * 5.0;
+
+      rotations[i * 3] = Math.random() * Math.PI * 2;
+      rotations[i * 3 + 1] = Math.random() * Math.PI * 2;
+      rotations[i * 3 + 2] = Math.random() * Math.PI * 2;
+
+      rotSpeeds[i * 3] = (Math.random() - 0.5) * 11;
+      rotSpeeds[i * 3 + 1] = (Math.random() - 0.5) * 11;
+      rotSpeeds[i * 3 + 2] = (Math.random() - 0.5) * 11;
+
+      col.setHex(palette[i % palette.length]);
+      mesh.setColorAt(i, col);
+
+      this.confettiDummy.position.set(px, py, pz);
+      this.confettiDummy.rotation.set(rotations[i * 3], rotations[i * 3 + 1], rotations[i * 3 + 2]);
+      this.confettiDummy.scale.setScalar(0.8 + Math.random() * 0.65);
+      this.confettiDummy.updateMatrix();
+      mesh.setMatrixAt(i, this.confettiDummy.matrix);
+    }
+
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    this.dynamicGroup.add(mesh);
+
+    this.confettiBursts.push({
+      mesh,
+      positions,
+      velocities,
+      rotations,
+      rotSpeeds,
+      count,
+      life: 4.5,
+      maxLife: 4.5,
+    });
+  }
+
   updateEffects(dt: number, elapsed: number): void {
     this.skyUniforms.uTime.value = elapsed;
     this.skyMesh.position.copy(this.camera.position);
@@ -958,8 +1310,22 @@ export class WorldRenderer {
         c.rotation.y += dt * 3.2;
       }
     }
-    for (let i = 0; i < this.ringMeshes.length; i++) {
-      this.ringMeshes[i].rotation.z += dt * 0.9;
+    for (let i = 0; i < this.ringVisualPairs.length; i++) {
+      const pair = this.ringVisualPairs[i];
+      if (this.holidayMode) {
+        pair.wreath.rotation.z = Math.sin(elapsed * 1.4 + i) * 0.08;
+      } else {
+        pair.normal.rotation.z += dt * 0.9;
+      }
+    }
+
+    // Snowfall around player/camera on tracks, and festive sparkles in garage
+    const showSnow = this.holidayMode && !this.garageGroup.visible;
+    this.snowfall.points.visible = showSnow;
+    if (showSnow) {
+      this.snowfall.update(dt, elapsed, this.camera.position);
+    } else if (this.holidayMode && this.garageGroup.visible && this.holidayGarageUpdater) {
+      this.holidayGarageUpdater(dt, elapsed);
     }
     for (let i = 0; i < this.floatingObstacles.length; i++) {
       const f = this.floatingObstacles[i];
@@ -1015,6 +1381,43 @@ export class WorldRenderer {
         this.sparks.splice(i, 1);
       }
     }
+
+    // Update 3D celebratory confetti bursts
+    for (let i = this.confettiBursts.length - 1; i >= 0; i--) {
+      const cb = this.confettiBursts[i];
+      cb.life -= dt;
+      const drag = Math.exp(-dt * 1.45);
+      for (let j = 0; j < cb.count; j++) {
+        const idx = j * 3;
+        cb.velocities[idx] *= drag;
+        cb.velocities[idx + 1] = cb.velocities[idx + 1] * drag - 5.2 * dt;
+        cb.velocities[idx + 2] *= drag;
+
+        cb.positions[idx] += (cb.velocities[idx] + Math.sin(elapsed * 5 + j) * 0.65) * dt;
+        cb.positions[idx + 1] += cb.velocities[idx + 1] * dt;
+        cb.positions[idx + 2] += (cb.velocities[idx + 2] + Math.cos(elapsed * 4.5 + j) * 0.65) * dt;
+
+        cb.rotations[idx] += cb.rotSpeeds[idx] * dt;
+        cb.rotations[idx + 1] += cb.rotSpeeds[idx + 1] * dt;
+        cb.rotations[idx + 2] += cb.rotSpeeds[idx + 2] * dt;
+
+        this.confettiDummy.position.set(cb.positions[idx], cb.positions[idx + 1], cb.positions[idx + 2]);
+        this.confettiDummy.rotation.set(cb.rotations[idx], cb.rotations[idx + 1], cb.rotations[idx + 2]);
+        this.confettiDummy.scale.setScalar(1);
+        this.confettiDummy.updateMatrix();
+        cb.mesh.setMatrixAt(j, this.confettiDummy.matrix);
+      }
+      cb.mesh.instanceMatrix.needsUpdate = true;
+      const mat = cb.mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.max(0, Math.min(1, cb.life / 1.1));
+
+      if (cb.life <= 0) {
+        this.dynamicGroup.remove(cb.mesh);
+        cb.mesh.geometry.dispose();
+        mat.dispose();
+        this.confettiBursts.splice(i, 1);
+      }
+    }
   }
 
   clearTrackScene(): void {
@@ -1022,12 +1425,15 @@ export class WorldRenderer {
     this.dynamicGroup.clear();
     this.coinMeshes = [];
     this.ringMeshes = [];
+    this.ringVisualPairs = [];
+    this.holidayTrackGroup = null;
     this.boostMeshes = [];
     this.floatingObstacles = [];
     this.animatedScenery = [];
     this.sceneryUpdaters = [];
     this.debris = [];
     this.sparks = [];
+    this.confettiBursts = [];
   }
 
   render(): void {

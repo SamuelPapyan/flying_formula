@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { sampleTrack, isInAirZone, type TrackLayout } from './tracks';
 import { getLanguage, t } from './i18n';
+import { drawPlasmaRealLogo, onLogoImageLoaded } from './logos';
+import { drawPlasmaHolidayBackdrop, drawPlasmaHolidayFrame, isHolidayMode } from './holiday';
 import type { LanguageCode, TrackConfig } from './types';
 
 export interface AnimatedSceneryItem {
@@ -23,6 +25,7 @@ interface CachedTextures {
   plasmaLogoCanvas: HTMLCanvasElement;
   plasmaLogoMap: THREE.CanvasTexture;
   plasmaLogoLang: LanguageCode;
+  plasmaLogoHoliday: boolean;
   benchCrowdMap: THREE.CanvasTexture;
 }
 
@@ -186,22 +189,33 @@ function createApartmentTexture(): THREE.CanvasTexture {
 function drawCyberPlasmaLogo(canvas: HTMLCanvasElement, lang: LanguageCode): void {
   const ctx = canvas.getContext('2d')!;
   const dict = t(lang);
+  const holiday = isHolidayMode();
 
   // Deep cyber screen backdrop
   const bg = ctx.createLinearGradient(0, 0, 1024, 512);
-  bg.addColorStop(0, '#090d26');
-  bg.addColorStop(0.5, '#1b1140');
-  bg.addColorStop(1, '#091530');
+  if (holiday) {
+    bg.addColorStop(0, '#071b24');
+    bg.addColorStop(0.5, '#2b0d24');
+    bg.addColorStop(1, '#09221d');
+  } else {
+    bg.addColorStop(0, '#090d26');
+    bg.addColorStop(0.5, '#1b1140');
+    bg.addColorStop(1, '#091530');
+  }
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 1024, 512);
 
-  // Radial neon glow behind emblem
-  const rad = ctx.createRadialGradient(512, 240, 20, 512, 240, 420);
-  rad.addColorStop(0, 'rgba(255, 60, 166, 0.38)');
-  rad.addColorStop(0.55, 'rgba(44, 244, 255, 0.16)');
-  rad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = rad;
-  ctx.fillRect(0, 0, 1024, 512);
+  if (holiday) {
+    drawPlasmaHolidayBackdrop(ctx);
+  } else {
+    // Radial neon glow behind emblem
+    const rad = ctx.createRadialGradient(512, 240, 20, 512, 240, 420);
+    rad.addColorStop(0, 'rgba(255, 60, 166, 0.38)');
+    rad.addColorStop(0.55, 'rgba(44, 244, 255, 0.16)');
+    rad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, 1024, 512);
+  }
 
   // Subtle plasma scanlines
   ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
@@ -209,91 +223,37 @@ function drawCyberPlasmaLogo(canvas: HTMLCanvasElement, lang: LanguageCode): voi
     ctx.fillRect(0, y, 1024, 2);
   }
 
-  // Outer glowing neon frame
-  ctx.strokeStyle = '#2cf4ff';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(18, 18, 988, 476);
+  if (!holiday) {
+    // Outer glowing neon frame
+    ctx.strokeStyle = '#2cf4ff';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(18, 18, 988, 476);
 
-  ctx.strokeStyle = '#ff3ca6';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(34, 34, 956, 444);
+    ctx.strokeStyle = '#ff3ca6';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(34, 34, 956, 444);
+  }
 
-  // Speed wing chevrons on left & right
-  const drawWings = (cx: number, dir: number) => {
-    ctx.save();
-    ctx.translate(cx, 128);
-    ctx.scale(dir, 1);
-    for (let i = 0; i < 3; i++) {
-      ctx.fillStyle = i === 0 ? '#2cf4ff' : i === 1 ? '#ff3ca6' : '#ffd147';
-      ctx.beginPath();
-      ctx.moveTo(0, i * 24 - 24);
-      ctx.lineTo(130 - i * 24, i * 24 - 24);
-      ctx.lineTo(112 - i * 24, i * 24 - 10);
-      ctx.lineTo(0, i * 24 - 10);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  };
-  drawWings(270, -1);
-  drawWings(754, 1);
-
-  // Stylized jet-kart emblem diamond at top center
-  ctx.save();
-  ctx.translate(512, 118);
-  ctx.fillStyle = '#ffd147';
-  ctx.beginPath();
-  ctx.moveTo(0, -44);
-  ctx.lineTo(74, 0);
-  ctx.lineTo(0, 32);
-  ctx.lineTo(-74, 0);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#120d2e';
-  ctx.beginPath();
-  ctx.moveTo(0, -26);
-  ctx.lineTo(44, 0);
-  ctx.lineTo(0, 16);
-  ctx.lineTo(-44, 0);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#2cf4ff';
-  ctx.beginPath();
-  ctx.moveTo(0, -14);
-  ctx.lineTo(22, 0);
-  ctx.lineTo(0, 8);
-  ctx.lineTo(-22, 0);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-
-  // Primary localized logo title (FLYING FORMULA / НЕБЕСНЫЙ ФОРСАЖ / ԹՌՉՈՂ ՖՈՐՄՈՒԼԱ)
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '900 76px "ChakraTech", "DejaVu Sans", "Liberation Sans", sans-serif';
-  ctx.shadowColor = '#ff3ca6';
-  ctx.shadowBlur = 18;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(dict.gameTitleUpper, 512, 248, 910);
-
-  // Secondary localized racing series badge
-  ctx.shadowColor = '#2cf4ff';
-  ctx.shadowBlur = 14;
-  ctx.font = '800 38px "ChakraTech", "DejaVu Sans", "Liberation Sans", sans-serif';
-  ctx.fillStyle = '#2cf4ff';
-  ctx.fillText(dict.menuBadge.toUpperCase(), 512, 334, 880);
+  // Real localized game logotype (EN / RU / HY)
+  drawPlasmaRealLogo(ctx, lang, '#2cf4ff', dict.gameTitleUpper);
 
   // Bottom localized track banner strip
   ctx.shadowBlur = 0;
-  ctx.fillStyle = 'rgba(255, 60, 166, 0.25)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = holiday ? 'rgba(225, 29, 72, 0.34)' : 'rgba(255, 60, 166, 0.25)';
   ctx.fillRect(192, 392, 640, 52);
   ctx.strokeStyle = '#ffd147';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = holiday ? 3 : 2;
   ctx.strokeRect(192, 392, 640, 52);
 
   ctx.font = '700 26px "ChakraTech", "DejaVu Sans", "Liberation Sans", sans-serif';
-  ctx.fillStyle = '#ffd147';
+  ctx.fillStyle = holiday ? '#fff6d6' : '#ffd147';
   ctx.fillText(`${dict.tracks.cyber.name.toUpperCase()}  •  ${dict.plasmaGrandPrix}`, 512, 420, 610);
+
+  if (holiday) {
+    drawPlasmaHolidayFrame(ctx);
+  }
 }
 
 function createPlasmaLogoTexture(lang: LanguageCode): { canvas: HTMLCanvasElement; tex: THREE.CanvasTexture } {
@@ -305,13 +265,28 @@ function createPlasmaLogoTexture(lang: LanguageCode): { canvas: HTMLCanvasElemen
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+
+  onLogoImageLoaded((loadedLang) => {
+    if (cachedTextures && cachedTextures.plasmaLogoLang === loadedLang) {
+      drawCyberPlasmaLogo(cachedTextures.plasmaLogoCanvas, loadedLang);
+      cachedTextures.plasmaLogoMap.needsUpdate = true;
+    }
+  });
+
   return { canvas, tex };
 }
 
 export function updateCyberPlasmaLogoLanguage(lang: LanguageCode): void {
-  if (!cachedTextures || cachedTextures.plasmaLogoLang === lang) return;
+  const holiday = isHolidayMode();
+  if (
+    !cachedTextures ||
+    (cachedTextures.plasmaLogoLang === lang && cachedTextures.plasmaLogoHoliday === holiday)
+  ) {
+    return;
+  }
   drawCyberPlasmaLogo(cachedTextures.plasmaLogoCanvas, lang);
   cachedTextures.plasmaLogoLang = lang;
+  cachedTextures.plasmaLogoHoliday = holiday;
   cachedTextures.plasmaLogoMap.needsUpdate = true;
 }
 
@@ -363,6 +338,7 @@ function createBenchCrowdTexture(): THREE.CanvasTexture {
 
 function getTextures(): CachedTextures {
   const lang = getLanguage();
+  const holiday = isHolidayMode();
   if (!cachedTextures) {
     const plasma = createPlasmaLogoTexture(lang);
     cachedTextures = {
@@ -371,9 +347,10 @@ function getTextures(): CachedTextures {
       plasmaLogoCanvas: plasma.canvas,
       plasmaLogoMap: plasma.tex,
       plasmaLogoLang: lang,
+      plasmaLogoHoliday: holiday,
       benchCrowdMap: createBenchCrowdTexture(),
     };
-  } else if (cachedTextures.plasmaLogoLang !== lang) {
+  } else if (cachedTextures.plasmaLogoLang !== lang || cachedTextures.plasmaLogoHoliday !== holiday) {
     updateCyberPlasmaLogoLanguage(lang);
   }
   return cachedTextures;

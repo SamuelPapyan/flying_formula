@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { sampleTrack, isInAirZone, type TrackLayout } from './tracks';
 import { getLanguage, t } from './i18n';
+import { drawPlasmaRealLogo, onLogoImageLoaded } from './logos';
+import { drawPlasmaHolidayBackdrop, drawPlasmaHolidayFrame, isHolidayMode } from './holiday';
 import type { LanguageCode, TrackConfig } from './types';
 import type { AnimatedSceneryItem } from './cyberMegapolis';
 
@@ -15,6 +17,7 @@ interface CachedPortalTextures {
   plasmaLogoCanvas: HTMLCanvasElement;
   plasmaLogoMap: THREE.CanvasTexture;
   plasmaLogoLang: LanguageCode;
+  plasmaLogoHoliday: boolean;
   benchCrowdMap: THREE.CanvasTexture;
   particleGlowMap: THREE.CanvasTexture;
 }
@@ -154,22 +157,33 @@ function createCircuitBoardTexture(): THREE.CanvasTexture {
 function drawPortalPlasmaLogo(canvas: HTMLCanvasElement, lang: LanguageCode): void {
   const ctx = canvas.getContext('2d')!;
   const dict = t(lang);
+  const holiday = isHolidayMode();
 
   // Obsidian black screen backdrop with deep sky-blue center glow
   const bg = ctx.createLinearGradient(0, 0, 1024, 512);
-  bg.addColorStop(0, '#04060c');
-  bg.addColorStop(0.5, '#09172a');
-  bg.addColorStop(1, '#04070e');
+  if (holiday) {
+    bg.addColorStop(0, '#071424');
+    bg.addColorStop(0.5, '#1d102a');
+    bg.addColorStop(1, '#081f1e');
+  } else {
+    bg.addColorStop(0, '#04060c');
+    bg.addColorStop(0.5, '#09172a');
+    bg.addColorStop(1, '#04070e');
+  }
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 1024, 512);
 
-  // Radial sky-blue & white core glow
-  const rad = ctx.createRadialGradient(512, 240, 18, 512, 240, 440);
-  rad.addColorStop(0, 'rgba(56, 189, 248, 0.36)');
-  rad.addColorStop(0.5, 'rgba(0, 216, 255, 0.14)');
-  rad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = rad;
-  ctx.fillRect(0, 0, 1024, 512);
+  if (holiday) {
+    drawPlasmaHolidayBackdrop(ctx);
+  } else {
+    // Radial sky-blue & white core glow
+    const rad = ctx.createRadialGradient(512, 240, 18, 512, 240, 440);
+    rad.addColorStop(0, 'rgba(56, 189, 248, 0.36)');
+    rad.addColorStop(0.5, 'rgba(0, 216, 255, 0.14)');
+    rad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, 1024, 512);
+  }
 
   // Subtle plasma scanlines
   ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
@@ -177,135 +191,81 @@ function drawPortalPlasmaLogo(canvas: HTMLCanvasElement, lang: LanguageCode): vo
     ctx.fillRect(0, y, 1024, 2);
   }
 
-  // Futuristic network corner motifs (vertices & edges)
-  const drawCornerNetwork = (cx: number, cy: number, fx: number, fy: number) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(fx, fy);
-    const pts = [
-      [0, 0],
-      [75, 18],
-      [22, 72],
-      [130, 52],
-      [68, 118],
-      [165, 16],
-    ];
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.48)';
-    ctx.lineWidth = 2;
-    const edges = [
-      [0, 1],
-      [0, 2],
-      [1, 2],
-      [1, 3],
-      [2, 4],
-      [3, 4],
-      [1, 5],
-      [3, 5],
-    ];
-    for (const [a, b] of edges) {
-      ctx.beginPath();
-      ctx.moveTo(pts[a][0], pts[a][1]);
-      ctx.lineTo(pts[b][0], pts[b][1]);
-      ctx.stroke();
-    }
-    for (const [px, py] of pts) {
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(px, py, 4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  };
-  drawCornerNetwork(36, 36, 1, 1);
-  drawCornerNetwork(988, 36, -1, 1);
-  drawCornerNetwork(36, 476, 1, -1);
-  drawCornerNetwork(988, 476, -1, -1);
+  if (!holiday) {
+    // Futuristic network corner motifs (vertices & edges)
+    const drawCornerNetwork = (cx: number, cy: number, fx: number, fy: number) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(fx, fy);
+      const pts = [
+        [0, 0],
+        [75, 18],
+        [22, 72],
+        [130, 52],
+        [68, 118],
+        [165, 16],
+      ];
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.48)';
+      ctx.lineWidth = 2;
+      const edges = [
+        [0, 1],
+        [0, 2],
+        [1, 2],
+        [1, 3],
+        [2, 4],
+        [3, 4],
+        [1, 5],
+        [3, 5],
+      ];
+      for (const [a, b] of edges) {
+        ctx.beginPath();
+        ctx.moveTo(pts[a][0], pts[a][1]);
+        ctx.lineTo(pts[b][0], pts[b][1]);
+        ctx.stroke();
+      }
+      for (const [px, py] of pts) {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(px, py, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+    drawCornerNetwork(36, 36, 1, 1);
+    drawCornerNetwork(988, 36, -1, 1);
+    drawCornerNetwork(36, 476, 1, -1);
+    drawCornerNetwork(988, 476, -1, -1);
 
-  // Glowing sky-blue outer frame & crisp white inner frame
-  ctx.strokeStyle = '#00d8ff';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(18, 18, 988, 476);
+    // Glowing sky-blue outer frame & crisp white inner frame
+    ctx.strokeStyle = '#00d8ff';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(18, 18, 988, 476);
 
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 3.5;
-  ctx.strokeRect(34, 34, 956, 444);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3.5;
+    ctx.strokeRect(34, 34, 956, 444);
+  }
 
-  // Speed wing chevrons in sky-blue & white
-  const drawWings = (cx: number, dir: number) => {
-    ctx.save();
-    ctx.translate(cx, 126);
-    ctx.scale(dir, 1);
-    for (let i = 0; i < 3; i++) {
-      ctx.fillStyle = i === 0 ? '#ffffff' : i === 1 ? '#38bdf8' : '#00d8ff';
-      ctx.beginPath();
-      ctx.moveTo(0, i * 24 - 24);
-      ctx.lineTo(132 - i * 24, i * 24 - 24);
-      ctx.lineTo(114 - i * 24, i * 24 - 10);
-      ctx.lineTo(0, i * 24 - 10);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  };
-  drawWings(270, -1);
-  drawWings(754, 1);
-
-  // Stylized portal-diamond emblem at top center
-  ctx.save();
-  ctx.translate(512, 118);
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.moveTo(0, -44);
-  ctx.lineTo(74, 0);
-  ctx.lineTo(0, 32);
-  ctx.lineTo(-74, 0);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#060c18';
-  ctx.beginPath();
-  ctx.moveTo(0, -26);
-  ctx.lineTo(44, 0);
-  ctx.lineTo(0, 16);
-  ctx.lineTo(-44, 0);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#38bdf8';
-  ctx.beginPath();
-  ctx.moveTo(0, -14);
-  ctx.lineTo(24, 0);
-  ctx.lineTo(0, 9);
-  ctx.lineTo(-24, 0);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-
-  // Primary localized logo title
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '900 76px "ChakraTech", "DejaVu Sans", "Liberation Sans", sans-serif';
-  ctx.shadowColor = '#00d8ff';
-  ctx.shadowBlur = 20;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(dict.gameTitleUpper, 512, 248, 910);
-
-  // Secondary localized racing series badge
-  ctx.shadowColor = '#38bdf8';
-  ctx.shadowBlur = 14;
-  ctx.font = '800 38px "ChakraTech", "DejaVu Sans", "Liberation Sans", sans-serif';
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillText(dict.menuBadge.toUpperCase(), 512, 334, 880);
+  // Real localized game logotype (EN / RU / HY)
+  drawPlasmaRealLogo(ctx, lang, '#00d8ff', dict.gameTitleUpper);
 
   // Bottom localized track banner strip
   ctx.shadowBlur = 0;
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = holiday ? 'rgba(225, 29, 72, 0.30)' : 'rgba(56, 189, 248, 0.18)';
   ctx.fillRect(192, 392, 640, 52);
-  ctx.strokeStyle = '#ffffff';
+  ctx.strokeStyle = holiday ? '#ffd147' : '#ffffff';
   ctx.lineWidth = 2.5;
   ctx.strokeRect(192, 392, 640, 52);
 
   ctx.font = '700 26px "ChakraTech", "DejaVu Sans", "Liberation Sans", sans-serif';
-  ctx.fillStyle = '#e0f2fe';
+  ctx.fillStyle = holiday ? '#fff6d6' : '#e0f2fe';
   ctx.fillText(`${dict.tracks.portal.name.toUpperCase()}  •  ${dict.plasmaGrandPrix}`, 512, 420, 610);
+
+  if (holiday) {
+    drawPlasmaHolidayFrame(ctx);
+  }
 }
 
 function createPortalPlasmaLogoTexture(lang: LanguageCode): { canvas: HTMLCanvasElement; tex: THREE.CanvasTexture } {
@@ -317,13 +277,28 @@ function createPortalPlasmaLogoTexture(lang: LanguageCode): { canvas: HTMLCanvas
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+
+  onLogoImageLoaded((loadedLang) => {
+    if (cachedTextures && cachedTextures.plasmaLogoLang === loadedLang) {
+      drawPortalPlasmaLogo(cachedTextures.plasmaLogoCanvas, loadedLang);
+      cachedTextures.plasmaLogoMap.needsUpdate = true;
+    }
+  });
+
   return { canvas, tex };
 }
 
 export function updatePortalPlasmaLogoLanguage(lang: LanguageCode): void {
-  if (!cachedTextures || cachedTextures.plasmaLogoLang === lang) return;
+  const holiday = isHolidayMode();
+  if (
+    !cachedTextures ||
+    (cachedTextures.plasmaLogoLang === lang && cachedTextures.plasmaLogoHoliday === holiday)
+  ) {
+    return;
+  }
   drawPortalPlasmaLogo(cachedTextures.plasmaLogoCanvas, lang);
   cachedTextures.plasmaLogoLang = lang;
+  cachedTextures.plasmaLogoHoliday = holiday;
   cachedTextures.plasmaLogoMap.needsUpdate = true;
 }
 
@@ -394,6 +369,7 @@ function createParticleGlowTexture(): THREE.CanvasTexture {
 
 function getPortalTextures(): CachedPortalTextures {
   const lang = getLanguage();
+  const holiday = isHolidayMode();
   if (!cachedTextures) {
     const plasma = createPortalPlasmaLogoTexture(lang);
     cachedTextures = {
@@ -401,10 +377,11 @@ function getPortalTextures(): CachedPortalTextures {
       plasmaLogoCanvas: plasma.canvas,
       plasmaLogoMap: plasma.tex,
       plasmaLogoLang: lang,
+      plasmaLogoHoliday: holiday,
       benchCrowdMap: createPortalBenchCrowdTexture(),
       particleGlowMap: createParticleGlowTexture(),
     };
-  } else if (cachedTextures.plasmaLogoLang !== lang) {
+  } else if (cachedTextures.plasmaLogoLang !== lang || cachedTextures.plasmaLogoHoliday !== holiday) {
     updatePortalPlasmaLogoLanguage(lang);
   }
   return cachedTextures;

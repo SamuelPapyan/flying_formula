@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { sampleTrack, isInAirZone, type TrackLayout } from './tracks';
 import { getLanguage, t } from './i18n';
+import { drawPlasmaRealLogo, onLogoImageLoaded } from './logos';
+import { drawPlasmaHolidayBackdrop, drawPlasmaHolidayFrame, isHolidayMode } from './holiday';
 import type { LanguageCode, TrackConfig } from './types';
 import type { AnimatedSceneryItem } from './cyberMegapolis';
 
@@ -25,6 +27,7 @@ interface CachedPixelTextures {
   plasmaLogoCanvas: HTMLCanvasElement;
   plasmaLogoMap: THREE.CanvasTexture;
   plasmaLogoLang: LanguageCode;
+  plasmaLogoHoliday: boolean;
   benchCrowdMap: THREE.CanvasTexture;
 }
 
@@ -256,12 +259,19 @@ function createPixelBubbleTexture(): THREE.CanvasTexture {
 function drawPixelPlasmaLogo(canvas: HTMLCanvasElement, lang: LanguageCode): void {
   const ctx = canvas.getContext('2d')!;
   const dict = t(lang);
+  const holiday = isHolidayMode();
 
   // Vibrant deep sky-indigo plasma backdrop
   const bg = ctx.createLinearGradient(0, 0, 1024, 512);
-  bg.addColorStop(0, '#0a1938');
-  bg.addColorStop(0.5, '#192a5e');
-  bg.addColorStop(1, '#10244a');
+  if (holiday) {
+    bg.addColorStop(0, '#09202e');
+    bg.addColorStop(0.5, '#12332c');
+    bg.addColorStop(1, '#261028');
+  } else {
+    bg.addColorStop(0, '#0a1938');
+    bg.addColorStop(0.5, '#192a5e');
+    bg.addColorStop(1, '#10244a');
+  }
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 1024, 512);
 
@@ -274,91 +284,60 @@ function drawPixelPlasmaLogo(canvas: HTMLCanvasElement, lang: LanguageCode): voi
     ctx.fillRect(0, y, 1024, 2);
   }
 
-  // Radial glow behind emblem
-  const rad = ctx.createRadialGradient(512, 240, 20, 512, 240, 440);
-  rad.addColorStop(0, 'rgba(66, 255, 158, 0.32)');
-  rad.addColorStop(0.5, 'rgba(255, 209, 71, 0.16)');
-  rad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = rad;
-  ctx.fillRect(0, 0, 1024, 512);
+  if (holiday) {
+    drawPlasmaHolidayBackdrop(ctx);
+  } else {
+    // Radial glow behind emblem
+    const rad = ctx.createRadialGradient(512, 240, 20, 512, 240, 440);
+    rad.addColorStop(0, 'rgba(66, 255, 158, 0.32)');
+    rad.addColorStop(0.5, 'rgba(255, 209, 71, 0.16)');
+    rad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, 1024, 512);
 
-  // Stepped pixel border frames (green, turquoise, pink/yellow accents)
-  ctx.strokeStyle = '#42ff9e';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(18, 18, 988, 476);
+    // Stepped pixel border frames (green, turquoise, pink/yellow accents)
+    ctx.strokeStyle = '#42ff9e';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(18, 18, 988, 476);
 
-  ctx.strokeStyle = '#ffd147';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(34, 34, 956, 444);
+    ctx.strokeStyle = '#ffd147';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(34, 34, 956, 444);
 
-  // Corner voxel blocks
-  const cornerColors = ['#42ff9e', '#38f2ff', '#ff75c3', '#ffd147'];
-  const corners = [
-    [24, 24],
-    [972, 24],
-    [24, 460],
-    [972, 460],
-  ];
-  corners.forEach(([cx, cy], idx) => {
-    ctx.fillStyle = cornerColors[idx];
-    ctx.fillRect(cx, cy, 28, 28);
-  });
+    // Corner voxel blocks
+    const cornerColors = ['#42ff9e', '#38f2ff', '#ff75c3', '#ffd147'];
+    const corners = [
+      [24, 24],
+      [972, 24],
+      [24, 460],
+      [972, 460],
+    ];
+    corners.forEach(([cx, cy], idx) => {
+      ctx.fillStyle = cornerColors[idx];
+      ctx.fillRect(cx, cy, 28, 28);
+    });
+  }
 
-  // Pixelated speed wings on left & right
-  const drawPixelWings = (cx: number, dir: number) => {
-    ctx.save();
-    ctx.translate(cx, 118);
-    ctx.scale(dir, 1);
-    const colors = ['#42ff9e', '#38f2ff', '#ff75c3'];
-    for (let i = 0; i < 3; i++) {
-      ctx.fillStyle = colors[i];
-      ctx.fillRect(0, i * 22 - 22, 126 - i * 26, 14);
-    }
-    ctx.restore();
-  };
-  drawPixelWings(270, -1);
-  drawPixelWings(754, 1);
-
-  // Pixelated diamond emblem at top center
-  ctx.save();
-  ctx.translate(512, 118);
-  ctx.fillStyle = '#ffd147';
-  ctx.fillRect(-52, -16, 104, 32);
-  ctx.fillRect(-32, -32, 64, 64);
-  ctx.fillStyle = '#12224d';
-  ctx.fillRect(-32, -10, 64, 20);
-  ctx.fillRect(-18, -20, 36, 40);
-  ctx.fillStyle = '#42ff9e';
-  ctx.fillRect(-16, -8, 32, 16);
-  ctx.restore();
-
-  // Primary localized logo title
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '900 76px "ChakraTech", "DejaVu Sans", "Liberation Sans", sans-serif';
-  ctx.shadowColor = '#42ff9e';
-  ctx.shadowBlur = 16;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(dict.gameTitleUpper, 512, 248, 910);
-
-  // Secondary localized racing series badge
-  ctx.shadowColor = '#38f2ff';
-  ctx.shadowBlur = 14;
-  ctx.font = '800 38px "ChakraTech", "DejaVu Sans", "Liberation Sans", sans-serif';
-  ctx.fillStyle = '#ffd147';
-  ctx.fillText(dict.menuBadge.toUpperCase(), 512, 334, 880);
+  // Real localized game logotype (EN / RU / HY)
+  drawPlasmaRealLogo(ctx, lang, '#42ff9e', dict.gameTitleUpper);
 
   // Bottom localized track banner strip
   ctx.shadowBlur = 0;
-  ctx.fillStyle = 'rgba(66, 255, 158, 0.22)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = holiday ? 'rgba(22, 163, 74, 0.32)' : 'rgba(66, 255, 158, 0.22)';
   ctx.fillRect(192, 392, 640, 52);
-  ctx.strokeStyle = '#ff75c3';
+  ctx.strokeStyle = holiday ? '#ffd147' : '#ff75c3';
   ctx.lineWidth = 3;
   ctx.strokeRect(192, 392, 640, 52);
 
   ctx.font = '700 26px "ChakraTech", "DejaVu Sans", "Liberation Sans", sans-serif';
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = holiday ? '#fff6d6' : '#ffffff';
   ctx.fillText(`${dict.tracks.pixel.name.toUpperCase()}  •  ${dict.plasmaGrandPrix}`, 512, 420, 610);
+
+  if (holiday) {
+    drawPlasmaHolidayFrame(ctx);
+  }
 }
 
 function createPixelPlasmaLogoTexture(lang: LanguageCode): { canvas: HTMLCanvasElement; tex: THREE.CanvasTexture } {
@@ -370,13 +349,28 @@ function createPixelPlasmaLogoTexture(lang: LanguageCode): { canvas: HTMLCanvasE
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+
+  onLogoImageLoaded((loadedLang) => {
+    if (cachedTextures && cachedTextures.plasmaLogoLang === loadedLang) {
+      drawPixelPlasmaLogo(cachedTextures.plasmaLogoCanvas, loadedLang);
+      cachedTextures.plasmaLogoMap.needsUpdate = true;
+    }
+  });
+
   return { canvas, tex };
 }
 
 export function updatePixelPlasmaLogoLanguage(lang: LanguageCode): void {
-  if (!cachedTextures || cachedTextures.plasmaLogoLang === lang) return;
+  const holiday = isHolidayMode();
+  if (
+    !cachedTextures ||
+    (cachedTextures.plasmaLogoLang === lang && cachedTextures.plasmaLogoHoliday === holiday)
+  ) {
+    return;
+  }
   drawPixelPlasmaLogo(cachedTextures.plasmaLogoCanvas, lang);
   cachedTextures.plasmaLogoLang = lang;
+  cachedTextures.plasmaLogoHoliday = holiday;
   cachedTextures.plasmaLogoMap.needsUpdate = true;
 }
 
@@ -452,9 +446,13 @@ function getPixelTextures(): CachedPixelTextures {
       plasmaLogoCanvas: plasma.canvas,
       plasmaLogoMap: plasma.tex,
       plasmaLogoLang: lang,
+      plasmaLogoHoliday: isHolidayMode(),
       benchCrowdMap: createPixelBenchCrowdTexture(),
     };
-  } else if (cachedTextures.plasmaLogoLang !== lang) {
+  } else if (
+    cachedTextures.plasmaLogoLang !== lang ||
+    cachedTextures.plasmaLogoHoliday !== isHolidayMode()
+  ) {
     updatePixelPlasmaLogoLanguage(lang);
   }
   return cachedTextures;
