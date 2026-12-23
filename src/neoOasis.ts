@@ -1130,6 +1130,219 @@ export function buildNeoOasisScenery(
   }
 
   // =========================================================================
+  // 1B. UNDER-ROAD WOODEN PILLARS ON LEFT & RIGHT EDGES OF THE ROAD
+  // =========================================================================
+  interface OasisWoodPillar {
+    x: number;
+    y: number;
+    z: number;
+    h: number;
+    rotY: number;
+  }
+  const oasisWoodPillars: OasisWoodPillar[] = [];
+  const oasisCrossBeams: Array<{ x: number; y: number; z: number; rotY: number }> = [];
+  const oasisPillarFloorY = -68;
+
+  for (const seg of layout.roadSegments) {
+    const segLen = seg.endS - seg.startS;
+    const stepS = 24;
+    const count = Math.max(2, Math.floor((segLen - 10) / stepS));
+    for (let i = 0; i <= count; i++) {
+      const s = seg.startS + 5 + (count > 0 ? (i / count) * (segLen - 10) : 0);
+      const sample = sampleTrack(cfg, s);
+      const trackYaw = Math.atan2(sample.tangent.x, sample.tangent.z);
+      const topY = sample.pos.y - 0.36;
+      const pHeight = Math.max(30, topY - oasisPillarFloorY);
+
+      oasisCrossBeams.push({
+        x: sample.pos.x,
+        y: topY - 1.15,
+        z: sample.pos.z,
+        rotY: trackYaw,
+      });
+
+      for (const side of [-1, 1]) {
+        const edgePos = sample.pos.clone().addScaledVector(sample.right, side * (halfW - 1.35));
+        oasisWoodPillars.push({
+          x: edgePos.x,
+          y: topY - pHeight * 0.5,
+          z: edgePos.z,
+          h: pHeight,
+          rotY: trackYaw,
+        });
+      }
+    }
+  }
+
+  if (oasisWoodPillars.length > 0) {
+    const woodLogGeo = new THREE.CylinderGeometry(1.12, 1.42, 1, 10);
+    const woodLogMat = new THREE.MeshStandardMaterial({
+      map: tex.palmBarkMap,
+      color: 0xc99a70,
+      roughness: 0.82,
+      metalness: 0.06,
+    });
+    const woodCollarGeo = new THREE.CylinderGeometry(1.52, 1.52, 1.35, 10);
+    const woodCollarMat = new THREE.MeshStandardMaterial({
+      color: 0x4f3420,
+      roughness: 0.72,
+      metalness: 0.12,
+    });
+    const woodNeonRingGeo = new THREE.TorusGeometry(1.42, 0.14, 8, 16);
+    woodNeonRingGeo.rotateX(Math.PI / 2);
+    const woodNeonRingMat = new THREE.MeshBasicMaterial({ color: 0x58ffd6 });
+
+    const logMesh = new THREE.InstancedMesh(woodLogGeo, woodLogMat, oasisWoodPillars.length);
+    const collarMesh = new THREE.InstancedMesh(woodCollarGeo, woodCollarMat, oasisWoodPillars.length);
+    const ringMesh = new THREE.InstancedMesh(woodNeonRingGeo, woodNeonRingMat, oasisWoodPillars.length);
+
+    for (let i = 0; i < oasisWoodPillars.length; i++) {
+      const p = oasisWoodPillars[i];
+      const topY = p.y + p.h * 0.5;
+      dummy.rotation.set(0, p.rotY, 0);
+
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.scale.set(1, p.h, 1);
+      dummy.updateMatrix();
+      logMesh.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(p.x, topY - 0.8, p.z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      collarMesh.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(p.x, topY - 2.6, p.z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      ringMesh.setMatrixAt(i, dummy.matrix);
+    }
+    logMesh.instanceMatrix.needsUpdate = true;
+    collarMesh.instanceMatrix.needsUpdate = true;
+    ringMesh.instanceMatrix.needsUpdate = true;
+    trackGroup.add(logMesh, collarMesh, ringMesh);
+
+    const beamGeo = new THREE.BoxGeometry(cfg.roadWidth - 1.2, 1.2, 1.5);
+    const beamMesh = new THREE.InstancedMesh(beamGeo, woodCollarMat, oasisCrossBeams.length);
+    for (let i = 0; i < oasisCrossBeams.length; i++) {
+      const cb = oasisCrossBeams[i];
+      dummy.position.set(cb.x, cb.y, cb.z);
+      dummy.rotation.set(0, cb.rotY, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      beamMesh.setMatrixAt(i, dummy.matrix);
+    }
+    beamMesh.instanceMatrix.needsUpdate = true;
+    trackGroup.add(beamMesh);
+  }
+
+  // =========================================================================
+  // 1C. RICH ENVIRONMENT BACKGROUND: PANORAMIC NEO-JUNGLE WITH NEON LIGHTS
+  // =========================================================================
+  interface NeoLightEntry {
+    x: number;
+    y: number;
+    z: number;
+    sx: number;
+    sy: number;
+    sz: number;
+    colorHex: number;
+  }
+  const neoJungleLights: NeoLightEntry[] = [];
+  const neoLightPalette = [0x2cf4ff, 0x58ffd6, 0xff3ca6, 0xffd147, 0x42ff8c, 0x7c5cff];
+
+  // Outer panoramic jungle mountains, giant palm groves & glowing neon flora spires
+  const bgJungleCount = 120;
+  for (let i = 0; i < bgJungleCount; i++) {
+    const ang = (i / bgJungleCount) * Math.PI * 2 + (rand() - 0.5) * 0.08;
+    const tier = i % 3;
+    const radius = tier === 0 ? 235 + rand() * 95 : tier === 1 ? 355 + rand() * 115 : 495 + rand() * 135;
+    const jx = centroid.x + Math.cos(ang) * radius;
+    const jz = centroid.z + Math.sin(ang) * radius;
+    const jPos = new THREE.Vector3(jx, 0, jz);
+    if (!isClearOfTrackXZ(jPos, trackPts, halfW + 48)) continue;
+
+    const h = (85 + rand() * 80) * (tier === 2 ? 1.35 : 1.0);
+    const rx = (34 + rand() * 24) * (tier === 2 ? 1.25 : 1.0);
+    const topY = -66 + h;
+    hills.push({
+      x: jx,
+      y: -66 + h * 0.5,
+      z: jz,
+      rx,
+      h,
+      rz: rx * (0.85 + rand() * 0.3),
+      rotY: rand() * Math.PI * 2,
+      tintHex: hillTints[Math.floor(rand() * hillTints.length)],
+    });
+
+    // Giant jungle palms perched on the ridges
+    if (rand() < 0.72) {
+      const palmH = 26 + rand() * 18;
+      registerPalm(
+        jx + (rand() - 0.5) * rx * 0.45,
+        topY - 2.0,
+        jz + (rand() - 0.5) * rx * 0.45,
+        palmH,
+        rand() * Math.PI * 2,
+        false,
+      );
+    }
+
+    // Glowing bioluminescent neon jungle lights / crystal totems across the canopy & ridges
+    const lightsHere = 3 + Math.floor(rand() * 3);
+    for (let k = 0; k < lightsHere; k++) {
+      const lx = jx + (rand() - 0.5) * rx * 1.15;
+      const lz = jz + (rand() - 0.5) * rx * 1.15;
+      const isSpire = k === 0;
+      const ly = isSpire ? topY + 6 + rand() * 10 : topY - 10 + rand() * 22;
+      neoJungleLights.push({
+        x: lx,
+        y: ly,
+        z: lz,
+        sx: isSpire ? 2.4 + rand() * 1.8 : 2.8 + rand() * 2.6,
+        sy: isSpire ? 11 + rand() * 12 : 2.8 + rand() * 2.6,
+        sz: isSpire ? 2.4 + rand() * 1.8 : 2.8 + rand() * 2.6,
+        colorHex: neoLightPalette[(i + k) % neoLightPalette.length],
+      });
+    }
+  }
+
+  // Also scatter glowing bioluminescent neon light orbs along the inner jungle valley floor
+  for (let i = 0; i < 90; i++) {
+    const ang = rand() * Math.PI * 2;
+    const rad = 80 + rand() * 360;
+    const lx = centroid.x + Math.cos(ang) * rad;
+    const lz = centroid.z + Math.sin(ang) * rad;
+    neoJungleLights.push({
+      x: lx,
+      y: -58 + rand() * 24,
+      z: lz,
+      sx: 2.4 + rand() * 2.8,
+      sy: 3.4 + rand() * 5.2,
+      sz: 2.4 + rand() * 2.8,
+      colorHex: neoLightPalette[i % neoLightPalette.length],
+    });
+  }
+
+  if (neoJungleLights.length > 0) {
+    const neoOrbGeo = new THREE.OctahedronGeometry(1.0, 1);
+    const neoOrbMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const neoOrbMesh = new THREE.InstancedMesh(neoOrbGeo, neoOrbMat, neoJungleLights.length);
+    for (let i = 0; i < neoJungleLights.length; i++) {
+      const nl = neoJungleLights[i];
+      dummy.position.set(nl.x, nl.y, nl.z);
+      dummy.rotation.set(0, i * 0.7, 0);
+      dummy.scale.set(nl.sx, nl.sy, nl.sz);
+      dummy.updateMatrix();
+      neoOrbMesh.setMatrixAt(i, dummy.matrix);
+      neoOrbMesh.setColorAt(i, colorTmp.setHex(nl.colorHex));
+    }
+    neoOrbMesh.instanceMatrix.needsUpdate = true;
+    if (neoOrbMesh.instanceColor) neoOrbMesh.instanceColor.needsUpdate = true;
+    trackGroup.add(neoOrbMesh);
+  }
+
+  // =========================================================================
   // 2. WATERFALLS FLOWING DOWN FROM UNDER THE TRACK EDGES
   // =========================================================================
   const waterfallMat = new THREE.MeshStandardMaterial({
@@ -1255,6 +1468,78 @@ export function buildNeoOasisScenery(
     }
     lipMesh.instanceMatrix.needsUpdate = true;
     trackGroup.add(lipMesh);
+  }
+
+  // 2B. Full-width waterfalls cascading directly from under the road edges before & after Air Zones
+  const edgeCliffMat = new THREE.MeshStandardMaterial({
+    map: tex.jungleTerrainMap,
+    roughness: 0.86,
+    metalness: 0.04,
+  });
+  const edgeWfW = cfg.roadWidth + 2.8;
+  const edgeWfH = 84;
+  const edgeCliffGeo = new THREE.BoxGeometry(edgeWfW + 1.2, edgeWfH, 7.2);
+  const edgeLipGeo = new THREE.BoxGeometry(edgeWfW + 0.8, 0.65, 1.3);
+
+  for (const zone of layout.airZones) {
+    const edgeSpecs: Array<{ s: number; dir: number }> = [
+      { s: zone.startS, dir: 1 },
+      { s: zone.endS, dir: -1 },
+    ];
+    for (const edge of edgeSpecs) {
+      const sample = sampleTrack(cfg, edge.s);
+      const outDir = sample.tangent.clone().multiplyScalar(edge.dir);
+      const edgeGroup = new THREE.Group();
+      edgeGroup.position.copy(sample.pos);
+      edgeGroup.lookAt(sample.pos.clone().add(outDir));
+
+      // Mossy tropical cliff bulkhead tucked behind the waterfall under the road slab
+      const cliff = new THREE.Mesh(edgeCliffGeo, edgeCliffMat);
+      cliff.position.set(0, -0.35 - edgeWfH * 0.5, -4.6);
+      edgeGroup.add(cliff);
+
+      // Glowing turquoise aqueduct spill lip tucked right under the road edge
+      const lip = new THREE.Mesh(edgeLipGeo, sluiceLipMat);
+      lip.position.set(0, -0.42, -0.35);
+      edgeGroup.add(lip);
+
+      // Layered cascading waterfall sheets pouring outward & plunging into the valley below
+      const sheetOffsets: Array<{ z: number; scaleX: number; widthScale: number }> = [
+        { z: -0.2, scaleX: edgeWfH * 0.14, widthScale: 1.02 },
+        { z: 0.25, scaleX: edgeWfH * 0.2, widthScale: 0.96 },
+      ];
+      for (const sh of sheetOffsets) {
+        const wfSheet = new THREE.Mesh(waterfallGeo, waterfallMat);
+        wfSheet.position.set(0, -0.35, sh.z);
+        // Rotate so waterfallGeo local +X (outward spill) points along +Z (into air zone)
+        // and local Z (width) aligns with X (across the road width)
+        wfSheet.rotation.y = -Math.PI / 2;
+        wfSheet.scale.set(sh.scaleX, edgeWfH, edgeWfW * sh.widthScale);
+        edgeGroup.add(wfSheet);
+      }
+
+      trackGroup.add(edgeGroup);
+
+      // Animated falling waterfall mist & foam puffs cascading down the front of the road edge
+      for (let m = 0; m < 8; m++) {
+        const lat = ((m + 0.5) / 8 - 0.5) * (edgeWfW * 0.88);
+        const mPos = sample.pos
+          .clone()
+          .addScaledVector(sample.right, lat)
+          .addScaledVector(outDir, 1.2 + rand() * 2.4);
+        mistParticles.push({
+          x: mPos.x,
+          topY: sample.pos.y - 1.0,
+          z: mPos.z,
+          dropH: edgeWfH * 0.78,
+          speed: 14 + rand() * 11,
+          phase: rand() * 100,
+          size: 1.5 + rand() * 1.9,
+          driftX: outDir.x * (0.45 + rand() * 0.45),
+          driftZ: outDir.z * (0.45 + rand() * 0.45),
+        });
+      }
+    }
   }
 
   // =========================================================================

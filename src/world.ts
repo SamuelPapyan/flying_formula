@@ -13,6 +13,7 @@ import {
 import { buildPixelValleyScenery, updatePixelPlasmaLogoLanguage } from './pixelValley';
 import { buildNeoOasisScenery, updateOasisPlasmaLogoLanguage } from './neoOasis';
 import { buildPortalHubScenery, updatePortalPlasmaLogoLanguage } from './portalHub';
+import { buildGrandstandCrowd } from './spectators';
 import { getTrackAtmosphere, readStoredTimeOfDay, resolveTimeOfDay } from './atmosphere';
 import { t } from './i18n';
 import { preloadLogos } from './logos';
@@ -133,6 +134,8 @@ export class WorldRenderer {
   private holidayGarageGroup: THREE.Group | null = null;
   private holidayGarageUpdater: ((dt: number, elapsed: number) => void) | null = null;
   private snowfall: SnowfallSystem;
+  private speedBoostTex: THREE.CanvasTexture;
+  private flyBoostTex: THREE.CanvasTexture;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -293,6 +296,10 @@ export class WorldRenderer {
     this.snowfall.points.visible = this.holidayMode;
     this.scene.add(this.snowfall.points);
 
+    // Procedural animated textures for Speed Boost plates and Fly Boost takeoff ramps
+    this.speedBoostTex = this.createSpeedBoostTexture();
+    this.flyBoostTex = this.createFlyBoostTexture();
+
     // Handle context loss gracefully
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
@@ -300,6 +307,206 @@ export class WorldRenderer {
 
     this.resizeHandler = () => this.onResize();
     window.addEventListener('resize', this.resizeHandler);
+  }
+
+  /**
+   * Procedural high-visibility Speed Boost plate texture: dark metallic pad with
+   * glowing amber-gold & electric orange forward chevrons and neon edge bars.
+   * Drawn pointing UP (toward y=0) so planes rotated X(-PI/2) + Y(PI) point forward (+tangent).
+   */
+  private createSpeedBoostTexture(): THREE.CanvasTexture {
+    const w = 256;
+    const h = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+
+    // Dark metallic boost pad base
+    const baseGrad = ctx.createLinearGradient(0, 0, w, 0);
+    baseGrad.addColorStop(0, '#1c1208');
+    baseGrad.addColorStop(0.14, '#2a1a0a');
+    baseGrad.addColorStop(0.5, '#3b210b');
+    baseGrad.addColorStop(0.86, '#2a1a0a');
+    baseGrad.addColorStop(1, '#1c1208');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle speed grid lines
+    ctx.strokeStyle = 'rgba(255, 190, 60, 0.16)';
+    ctx.lineWidth = 2;
+    for (let y = 0; y < h; y += 32) {
+      ctx.beginPath();
+      ctx.moveTo(22, y);
+      ctx.lineTo(w - 22, y);
+      ctx.stroke();
+    }
+
+    // Glowing side border rails
+    ctx.fillStyle = '#ff8c1a';
+    ctx.fillRect(4, 0, 12, h);
+    ctx.fillRect(w - 16, 0, 12, h);
+    ctx.fillStyle = '#fff0a6';
+    ctx.fillRect(8, 0, 4, h);
+    ctx.fillRect(w - 12, 0, 4, h);
+
+    // 4 crisp repeating forward-pointing speed chevrons (tile seamlessly vertically!)
+    const chevronCount = 4;
+    const pitch = h / chevronCount;
+    for (let i = -1; i <= chevronCount; i++) {
+      const cy = i * pitch + pitch * 0.5;
+
+      // Outer glowing orange-gold chevron
+      ctx.save();
+      ctx.shadowColor = '#ff7b00';
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = '#ff9900';
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, cy - 42);
+      ctx.lineTo(w - 30, cy + 16);
+      ctx.lineTo(w - 30, cy + 44);
+      ctx.lineTo(w * 0.5, cy - 14);
+      ctx.lineTo(30, cy + 44);
+      ctx.lineTo(30, cy + 16);
+      ctx.closePath();
+      ctx.fill();
+
+      // Inner blazing yellow-white core chevron
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = '#ffe96b';
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, cy - 34);
+      ctx.lineTo(w - 42, cy + 18);
+      ctx.lineTo(w - 42, cy + 32);
+      ctx.lineTo(w * 0.5, cy - 20);
+      ctx.lineTo(42, cy + 32);
+      ctx.lineTo(42, cy + 18);
+      ctx.closePath();
+      ctx.fill();
+
+      // Secondary trailing micro-chevron
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, cy + 8);
+      ctx.lineTo(w - 64, cy + 42);
+      ctx.lineTo(w - 64, cy + 50);
+      ctx.lineTo(w * 0.5, cy + 16);
+      ctx.lineTo(64, cy + 50);
+      ctx.lineTo(64, cy + 42);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = 4;
+    return tex;
+  }
+
+  /**
+   * Procedural high-visibility Fly Boost takeoff ramp texture: deep azure-cyan pad
+   * with glowing electric sky-blue/white winged flight chevrons pointing UP (forward).
+   */
+  private createFlyBoostTexture(): THREE.CanvasTexture {
+    const w = 256;
+    const h = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+
+    // Deep sky-tech metallic base
+    const baseGrad = ctx.createLinearGradient(0, 0, w, 0);
+    baseGrad.addColorStop(0, '#071b30');
+    baseGrad.addColorStop(0.18, '#0c2f4f');
+    baseGrad.addColorStop(0.5, '#124670');
+    baseGrad.addColorStop(0.82, '#0c2f4f');
+    baseGrad.addColorStop(1, '#071b30');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Glowing takeoff energy edge strips
+    ctx.fillStyle = '#00d8ff';
+    ctx.fillRect(4, 0, 12, h);
+    ctx.fillRect(w - 16, 0, 12, h);
+    ctx.fillStyle = '#d8f9ff';
+    ctx.fillRect(8, 0, 4, h);
+    ctx.fillRect(w - 12, 0, 4, h);
+
+    // Subtle vertical updraft energy streaks
+    ctx.fillStyle = 'rgba(86, 240, 255, 0.16)';
+    for (let x = 36; x < w - 36; x += 28) {
+      ctx.fillRect(x, 0, 3, h);
+    }
+
+    // 3 repeating winged upward takeoff chevrons (seamless vertical loop)
+    const count = 3;
+    const pitch = h / count;
+    for (let i = -1; i <= count; i++) {
+      const cy = i * pitch + pitch * 0.5;
+      ctx.save();
+      ctx.shadowColor = '#2cf4ff';
+      ctx.shadowBlur = 18;
+
+      // Swept stylized aero-wings flanking the central flight arrow
+      ctx.fillStyle = '#2cf4ff';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(w * 0.5 + side * 14, cy - 10);
+        ctx.lineTo(w * 0.5 + side * 98, cy + 28);
+        ctx.lineTo(w * 0.5 + side * 86, cy + 44);
+        ctx.lineTo(w * 0.5 + side * 14, cy + 12);
+        ctx.closePath();
+        ctx.fill();
+
+        // Second lower wing feather
+        ctx.fillStyle = '#6cf7ff';
+        ctx.beginPath();
+        ctx.moveTo(w * 0.5 + side * 14, cy + 20);
+        ctx.lineTo(w * 0.5 + side * 78, cy + 48);
+        ctx.lineTo(w * 0.5 + side * 66, cy + 60);
+        ctx.lineTo(w * 0.5 + side * 14, cy + 36);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#2cf4ff';
+      }
+
+      // Central soaring takeoff arrow / chevron in bright white-cyan & gold tip
+      ctx.fillStyle = '#e8fcff';
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, cy - 62);
+      ctx.lineTo(w * 0.5 + 38, cy - 14);
+      ctx.lineTo(w * 0.5 + 16, cy - 14);
+      ctx.lineTo(w * 0.5 + 16, cy + 46);
+      ctx.lineTo(w * 0.5 - 16, cy + 46);
+      ctx.lineTo(w * 0.5 - 16, cy - 14);
+      ctx.lineTo(w * 0.5 - 38, cy - 14);
+      ctx.closePath();
+      ctx.fill();
+
+      // Golden-white flight crest accent at arrowhead
+      ctx.fillStyle = '#ffe566';
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, cy - 54);
+      ctx.lineTo(w * 0.5 + 22, cy - 22);
+      ctx.lineTo(w * 0.5, cy - 30);
+      ctx.lineTo(w * 0.5 - 22, cy - 22);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = 4;
+    return tex;
   }
 
   onResize(): void {
@@ -747,14 +954,17 @@ export class WorldRenderer {
       this.trackGroup.add(startStrip);
     }
 
-    // 2. Speeding plates (road sections only)
+    // 2. Speeding plates (road sections only) with animated Speed Boost chevron texture
     const boostGeo = new THREE.PlaneGeometry(1, 1);
     boostGeo.rotateX(-Math.PI / 2);
+    boostGeo.rotateY(Math.PI); // Canvas UP maps to +Z (+tangent, forward along road)
     const boostMat = new THREE.MeshStandardMaterial({
-      color: 0xffd147,
-      emissive: 0xff7b2e,
-      emissiveIntensity: 2.6,
-      roughness: 0.2,
+      map: this.speedBoostTex,
+      emissiveMap: this.speedBoostTex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 1.45,
+      roughness: 0.24,
+      metalness: 0.28,
     });
     for (const b of layout.boosts) {
       const sample = sampleTrack(cfg, b.s);
@@ -767,29 +977,49 @@ export class WorldRenderer {
       this.boostMeshes.push(mesh);
     }
 
-    // 3. Three Launch Ramps at the trailing edge of every road section
+    // 3. Three Fly Boost Launch Ramps at the trailing edge of every road section
+    //    Oriented cleanly UPWARD toward the air zone (rotateX(-0.24) pitches +Z front lip UP!)
     const rampDeckGeo = new THREE.BoxGeometry(1, 0.36, 1);
-    const rampTrimGeo = new THREE.BoxGeometry(0.14, 0.52, 1.02);
-    const rampMat = new THREE.MeshStandardMaterial({
-      color: 0x0e6b99,
-      emissive: 0x16c8e8,
-      emissiveIntensity: 0.78,
-      roughness: 0.28,
-      metalness: 0.6,
+    const rampTopGeo = new THREE.PlaneGeometry(1, 1);
+    rampTopGeo.rotateX(-Math.PI / 2);
+    rampTopGeo.rotateY(Math.PI); // Canvas UP maps to +Z (+tangent, up the ramp toward the air zone)
+    const rampTrimGeo = new THREE.BoxGeometry(0.16, 0.54, 1.02);
+    const rampSupportGeo = new THREE.BoxGeometry(0.92, 1, 0.34);
+
+    const rampBodyMat = new THREE.MeshStandardMaterial({
+      color: 0x0b2540,
+      emissive: 0x0d5c8a,
+      emissiveIntensity: 0.45,
+      roughness: 0.34,
+      metalness: 0.68,
+    });
+    const rampFlyMat = new THREE.MeshStandardMaterial({
+      map: this.flyBoostTex,
+      emissiveMap: this.flyBoostTex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 1.45,
+      roughness: 0.22,
+      metalness: 0.25,
     });
     const rampTrimMat = new THREE.MeshStandardMaterial({
-      color: 0xffc83d,
-      emissive: 0xff7b2e,
-      emissiveIntensity: 1.35,
-      roughness: 0.25,
+      color: 0x56f0ff,
+      emissive: 0x00d8ff,
+      emissiveIntensity: 1.4,
+      roughness: 0.22,
     });
     for (const r of layout.ramps) {
       const sample = sampleTrack(cfg, r.s);
       const rampGroup = new THREE.Group();
 
-      const deck = new THREE.Mesh(rampDeckGeo, rampMat);
+      const deck = new THREE.Mesh(rampDeckGeo, rampBodyMat);
       deck.scale.set(r.width, 1, r.length);
       rampGroup.add(deck);
+
+      // Textured Fly Boost top takeoff surface
+      const topSurface = new THREE.Mesh(rampTopGeo, rampFlyMat);
+      topSurface.scale.set(r.width * 0.96, 1, r.length * 0.98);
+      topSurface.position.set(0, 0.2, 0);
+      rampGroup.add(topSurface);
 
       const leftTrim = new THREE.Mesh(rampTrimGeo, rampTrimMat);
       leftTrim.scale.set(1, 1, r.length);
@@ -801,10 +1031,17 @@ export class WorldRenderer {
       rightTrim.position.set(r.width * 0.5, 0.1, 0);
       rampGroup.add(rightTrim);
 
+      // Front takeoff support strut anchoring the elevated lip to the road
+      const frontSupport = new THREE.Mesh(rampSupportGeo, rampBodyMat);
+      frontSupport.scale.set(r.width, r.height * 0.85, 1);
+      frontSupport.position.set(0, -r.height * 0.44, r.length * 0.44);
+      frontSupport.rotation.x = 0.24; // stay vertical in world space
+      rampGroup.add(frontSupport);
+
       rampGroup.position.copy(sample.pos).addScaledVector(sample.right, r.lateral);
-      rampGroup.position.y += r.height * 0.44;
+      rampGroup.position.y += r.height * 0.48;
       rampGroup.lookAt(rampGroup.position.clone().add(sample.tangent));
-      rampGroup.rotateX(0.24); // angled upward toward the air zone!
+      rampGroup.rotateX(-0.24); // negative X rotation pitches local +Z (front lip) UPWARD!
       this.trackGroup.add(rampGroup);
     }
 
@@ -978,6 +1215,7 @@ export class WorldRenderer {
     if (cfg.id === 'cyber') {
       const cyberRes = buildCyberMegapolisScenery(layout, this.trackGroup);
       this.animatedScenery.push(...cyberRes.animated);
+      this.sceneryUpdaters.push(cyberRes.update);
     } else if (cfg.id === 'pixel') {
       const pixelRes = buildPixelValleyScenery(layout, this.trackGroup);
       this.animatedScenery.push(...pixelRes.animated);
@@ -990,7 +1228,14 @@ export class WorldRenderer {
       const portalRes = buildPortalHubScenery(layout, this.trackGroup);
       this.animatedScenery.push(...portalRes.animated);
       this.sceneryUpdaters.push(portalRes.update);
-    } else {
+    }
+
+    if (hasCustomArena) {
+      const crowdRes = buildGrandstandCrowd(layout, this.trackGroup);
+      this.sceneryUpdaters.push(crowdRes.update);
+    }
+
+    if (!hasCustomArena) {
       // Floating Sky Grandstands & Themed Islands flanking the closed loop
       const islandRockMat = new THREE.MeshStandardMaterial({
         color: 0x2a2444,
@@ -1302,6 +1547,10 @@ export class WorldRenderer {
   updateEffects(dt: number, elapsed: number): void {
     this.skyUniforms.uTime.value = elapsed;
     this.skyMesh.position.copy(this.camera.position);
+
+    // Animate forward-scrolling glow chevrons on Speed Boost plates and Fly Boost ramps
+    this.speedBoostTex.offset.y = (this.speedBoostTex.offset.y - dt * 1.15 + 1) % 1;
+    this.flyBoostTex.offset.y = (this.flyBoostTex.offset.y - dt * 1.25 + 1) % 1;
 
     // Spin coins, pulse aerial rings, and bob floating air obstacles
     for (let i = 0; i < this.coinMeshes.length; i++) {

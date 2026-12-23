@@ -4,7 +4,14 @@ import { RaceSimulation } from './race';
 import { GameAudio } from './audio';
 import { GameUI } from './ui';
 import { TRACK_CONFIGS, generateTrackLayout, sampleTrack } from './tracks';
-import { loadPlayerSave, persistPlayerSave, attachAutoSave, createDefaultSave } from './storage';
+import {
+  loadPlayerSave,
+  persistPlayerSave,
+  attachAutoSave,
+  createDefaultSave,
+  readStoredLastTrackId,
+  writeStoredLastTrackId,
+} from './storage';
 import { warmupShaders } from './shaderWarmup';
 import { getLanguage, setLanguage, t } from './i18n';
 import { readStoredTimeOfDay, resolveTimeOfDay, writeStoredTimeOfDay } from './atmosphere';
@@ -30,7 +37,8 @@ class FlyingFormulaApp {
 
   private save: SaveData = createDefaultSave();
   private screen: ScreenName = 'loading';
-  private currentTrackId: TrackId = 'cyber';
+  private currentTrackId: TrackId = readStoredLastTrackId();
+  private menuShowcaseTrackId: TrackId | null = null;
   private paused = false;
   private keys = new Set<string>();
   private lastResult: RaceResult | null = null;
@@ -101,6 +109,7 @@ class FlyingFormulaApp {
   async boot(): Promise<void> {
     this.ui.setLoadingProgress(0.08, t().loadProfile);
     this.save = await loadPlayerSave();
+    this.currentTrackId = this.save.lastTrackId;
     setLanguage(this.save.settings.language);
     this.world.setTimeOfDay(this.save.settings.timeOfDay);
     this.world.setHolidayMode(this.save.settings.holidayMode, this.save.settings.language);
@@ -118,7 +127,7 @@ class FlyingFormulaApp {
     await this.audio.init(this.save.settings);
 
     this.ui.setLoadingProgress(0.84, t().loadTracks);
-    this.setupMenuShowcase();
+    this.setupMenuShowcase(this.save.lastTrackId);
 
     this.ui.setLoadingProgress(0.94, t().loadShaders);
     await warmupShaders({
@@ -140,9 +149,11 @@ class FlyingFormulaApp {
     requestAnimationFrame((t) => this.loop(t));
   }
 
-  private setupMenuShowcase(): void {
-    const layout = generateTrackLayout('cyber');
+  private setupMenuShowcase(trackId: TrackId = this.save.lastTrackId): void {
+    if (!this.world.hasModels()) return;
+    const layout = generateTrackLayout(trackId);
     this.world.buildTrackScene(layout);
+    this.menuShowcaseTrackId = trackId;
     this.menuDemoKarts = [];
     const colors = [0xff2e63, 0x2979ff, 0xffb300, 0x00e676, 0xb34dff];
     for (let i = 0; i < 5; i++) {
@@ -181,10 +192,11 @@ class FlyingFormulaApp {
       this.world.trackGroup.visible = true;
       this.world.dynamicGroup.visible = true;
       this.world.setBaseFogDensity(0.00105);
-      if (this.menuDemoKarts.length === 0) {
-        this.setupMenuShowcase();
+      const targetTrack = this.save.lastTrackId;
+      if (this.menuDemoKarts.length === 0 || this.menuShowcaseTrackId !== targetTrack) {
+        this.setupMenuShowcase(targetTrack);
       } else {
-        this.world.applyTrackTheme(TRACK_CONFIGS.cyber);
+        this.world.applyTrackTheme(TRACK_CONFIGS[targetTrack]);
       }
       this.ui.syncSaveToUI(this.save);
     }
@@ -194,9 +206,13 @@ class FlyingFormulaApp {
   startTrack(trackId: TrackId = 'cyber'): void {
     this.clearCinematicOverlays();
     this.currentTrackId = trackId;
+    this.save.lastTrackId = trackId;
+    writeStoredLastTrackId(trackId);
+    void persistPlayerSave(this.save);
     this.lastResult = null;
     this.paused = false;
     this.menuDemoKarts = [];
+    this.menuShowcaseTrackId = null;
     this.world.garageGroup.visible = false;
     this.world.trackGroup.visible = true;
     this.world.dynamicGroup.visible = true;
@@ -280,6 +296,8 @@ class FlyingFormulaApp {
     this.lastResult = res;
     this.screen = 'results';
     this.save.coins += res.coinsCollected;
+    this.save.lastTrackId = res.trackId;
+    writeStoredLastTrackId(res.trackId);
 
     const lb = this.save.leaderboard[res.trackId];
     if (res.totalScore > lb.bestScore) lb.bestScore = res.totalScore;
@@ -461,8 +479,8 @@ class FlyingFormulaApp {
       this.world.sunLight.target.position.set(0, 0, 0);
       this.world.updateEffects(dt, this.elapsed);
     } else if (this.screen === 'menu' || this.screen === 'map') {
-      // Live animated 3D flying kart parade looping seamlessly around the closed sky circuit!
-      const cfg = TRACK_CONFIGS.cyber;
+      // Live animated 3D flying kart parade looping seamlessly around the latest raced track!
+      const cfg = TRACK_CONFIGS[this.menuShowcaseTrackId ?? this.save.lastTrackId];
       const baseS = (this.elapsed * 34) % cfg.length;
       for (let i = 0; i < this.menuDemoKarts.length; i++) {
         const ks = baseS + i * 7.5;
@@ -522,6 +540,7 @@ class FlyingFormulaApp {
       resolvedTimeOfDay: this.world.getResolvedTimeOfDay(),
       holidayMode: this.save.settings.holidayMode,
       trackId: this.currentTrackId,
+      lastTrackId: this.save.lastTrackId,
       score: this.lastResult?.totalScore ?? this.race.coinsCollected * 35,
       lives: player ? Math.ceil(player.integrity / 34) : 3,
       coins: this.save.coins,
@@ -546,6 +565,7 @@ class FlyingFormulaApp {
   private registerWindowHandle(): void {
     const initialTod = readStoredTimeOfDay();
     const initialHoliday = readStoredHolidayMode();
+    const initialLastTrack = readStoredLastTrackId();
     window.game = {
       state: {
         screen: 'title',
@@ -555,7 +575,8 @@ class FlyingFormulaApp {
         timeOfDay: initialTod,
         resolvedTimeOfDay: resolveTimeOfDay(initialTod),
         holidayMode: initialHoliday,
-        trackId: 'cyber',
+        trackId: initialLastTrack,
+        lastTrackId: initialLastTrack,
         score: 0,
         lives: 3,
         coins: 120,

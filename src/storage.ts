@@ -6,6 +6,29 @@ import { isValidTimeOfDay, readStoredTimeOfDay } from './atmosphere';
 import { readStoredHolidayMode } from './holiday';
 
 const STORAGE_KEY = 'flying_formula_save_v1';
+const LAST_TRACK_STORAGE_KEY = 'flying_formula_last_track';
+
+export function isValidTrackId(val: unknown): val is TrackId {
+  return val === 'cyber' || val === 'pixel' || val === 'oasis' || val === 'portal';
+}
+
+export function readStoredLastTrackId(): TrackId {
+  try {
+    const raw = window.localStorage?.getItem(LAST_TRACK_STORAGE_KEY);
+    if (isValidTrackId(raw)) return raw;
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'cyber';
+}
+
+export function writeStoredLastTrackId(trackId: TrackId): void {
+  try {
+    window.localStorage?.setItem(LAST_TRACK_STORAGE_KEY, trackId);
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 const DEFAULT_LB = (trackId: TrackId): LeaderboardEntry => ({
   trackId,
@@ -18,6 +41,7 @@ export function createDefaultSave(): SaveData {
   return {
     schemaVersion: 1,
     coins: 120,
+    lastTrackId: readStoredLastTrackId(),
     upgrades: {
       speed: 1,
       flight: 1,
@@ -69,9 +93,12 @@ export async function loadPlayerSave(): Promise<SaveData> {
         wins: clampInt(e?.wins, 0, 99999, 0),
       };
     }
+    const lastTrackId = isValidTrackId(raw.lastTrackId) ? raw.lastTrackId : def.lastTrackId;
+    writeStoredLastTrackId(lastTrackId);
     return {
       schemaVersion: 1,
       coins: clampInt(raw.coins, 0, 9999999, def.coins),
+      lastTrackId,
       upgrades: {
         speed: clampInt(up.speed, 1, 5, 1),
         flight: clampInt(up.flight, 1, 5, 1),

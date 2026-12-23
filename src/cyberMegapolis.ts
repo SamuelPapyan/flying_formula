@@ -16,12 +16,14 @@ export interface AnimatedSceneryItem {
 
 export interface CyberMegapolisBuildResult {
   animated: AnimatedSceneryItem[];
+  update: (dt: number, elapsed: number) => void;
   textures: THREE.Texture[];
 }
 
 interface CachedTextures {
   skyscraperMap: THREE.CanvasTexture;
   apartmentMap: THREE.CanvasTexture;
+  cyberStreetMap: THREE.CanvasTexture;
   plasmaLogoCanvas: HTMLCanvasElement;
   plasmaLogoMap: THREE.CanvasTexture;
   plasmaLogoLang: LanguageCode;
@@ -336,6 +338,88 @@ function createBenchCrowdTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/**
+ * Procedural cyberpunk megacity street grid texture for the deep floor below
+ * the elevated race track: dark wet asphalt avenues, glowing cyan/magenta/gold
+ * lane lines, intersections, crosswalks, and neon street traffic streaks.
+ */
+function createCyberStreetTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = mulberry32(2099);
+
+  // Deep dark asphalt/cyber-grid substrate
+  ctx.fillStyle = '#070a18';
+  ctx.fillRect(0, 0, size, size);
+
+  // City block plazas between main avenues
+  const blockCoords = [
+    [32, 32, 192, 192],
+    [288, 32, 192, 192],
+    [32, 288, 192, 192],
+    [288, 288, 192, 192],
+  ];
+  for (const [bx, by, bw, bh] of blockCoords) {
+    ctx.fillStyle = '#0d1329';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeStyle = 'rgba(44, 244, 255, 0.28)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(bx + 2, by + 2, bw - 4, bh - 4);
+
+    // Subtle glowing plaza sub-grid & building pads
+    ctx.fillStyle = '#121a38';
+    ctx.fillRect(bx + 18, by + 18, bw - 36, bh - 36);
+    ctx.strokeStyle = 'rgba(255, 60, 166, 0.22)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bx + 18, by + 18, bw - 36, bh - 36);
+  }
+
+  // Main intersecting cyber boulevards (horizontal & vertical at y=0/256 and x=0/256)
+  const roadCenters = [0, 256];
+  for (const rc of roadCenters) {
+    // Glowing cyan road curb strips
+    ctx.fillStyle = 'rgba(44, 244, 255, 0.65)';
+    ctx.fillRect(0, (rc + 28) % size, size, 3);
+    ctx.fillRect(0, (rc - 30 + size) % size, size, 3);
+    ctx.fillRect((rc + 28) % size, 0, 3, size);
+    ctx.fillRect((rc - 30 + size) % size, 0, 3, size);
+
+    // Dashed amber/pink center highway lines
+    ctx.fillStyle = 'rgba(255, 209, 71, 0.72)';
+    for (let d = 0; d < size; d += 28) {
+      ctx.fillRect(d + 4, (rc - 2 + size) % size, 14, 3);
+      ctx.fillRect((rc - 2 + size) % size, d + 4, 3, 14);
+    }
+  }
+
+  // Glowing traffic light streaks & street lamps along avenues
+  const lightCols = ['#2cf4ff', '#ff3ca6', '#ffd147', '#ffffff'];
+  for (let i = 0; i < 42; i++) {
+    const col = lightCols[Math.floor(rand() * lightCols.length)];
+    ctx.fillStyle = col;
+    ctx.globalAlpha = 0.55 + rand() * 0.4;
+    if (rand() < 0.5) {
+      const y = (rand() < 0.5 ? 256 : 0) + (rand() - 0.5) * 34;
+      ctx.fillRect(rand() * size, (y + size) % size, 10 + rand() * 18, 2.5);
+    } else {
+      const x = (rand() < 0.5 ? 256 : 0) + (rand() - 0.5) * 34;
+      ctx.fillRect((x + size) % size, rand() * size, 2.5, 10 + rand() * 18);
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(18, 18);
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function getTextures(): CachedTextures {
   const lang = getLanguage();
   const holiday = isHolidayMode();
@@ -344,6 +428,7 @@ function getTextures(): CachedTextures {
     cachedTextures = {
       skyscraperMap: createSkyscraperTexture(),
       apartmentMap: createApartmentTexture(),
+      cyberStreetMap: createCyberStreetTexture(),
       plasmaLogoCanvas: plasma.canvas,
       plasmaLogoMap: plasma.tex,
       plasmaLogoLang: lang,
@@ -503,6 +588,46 @@ export function buildCyberMegapolisScenery(
         }
       }
     }
+  }
+
+  // 1B. Rich Environment Background: Panoramic 360-degree skyline of many high buildings with lights
+  const centroid = new THREE.Vector3();
+  for (const p of trackPts) centroid.add(p);
+  centroid.divideScalar(Math.max(1, trackPts.length));
+  const streetFloorY = -66;
+
+  const bgSkyscraperCount = 240;
+  for (let i = 0; i < bgSkyscraperCount; i++) {
+    const ang = (i / bgSkyscraperCount) * Math.PI * 2 + (rand() - 0.5) * 0.05;
+    const tier = i % 3;
+    const radius =
+      tier === 0
+        ? 235 + rand() * 115
+        : tier === 1
+          ? 365 + rand() * 140
+          : 515 + rand() * 175;
+    const bx = centroid.x + Math.cos(ang) * radius;
+    const bz = centroid.z + Math.sin(ang) * radius;
+    const bPos = new THREE.Vector3(bx, 0, bz);
+    if (!isClearOfTrackXZ(bPos, trackPts, halfW + 38)) continue;
+
+    const w = (16 + rand() * 18) * (tier === 2 ? 1.25 : 1.0);
+    const d = (16 + rand() * 18) * (tier === 2 ? 1.25 : 1.0);
+    const h = (145 + rand() * 135) * (tier === 2 ? 1.25 : tier === 1 ? 1.1 : 1.0);
+    skyscrapers.push({
+      x: bx,
+      y: streetFloorY + h * 0.5,
+      z: bz,
+      w,
+      h,
+      d,
+      rotY: rand() * Math.PI * 0.5,
+      accentHex: neonAccents[Math.floor(rand() * neonAccents.length)],
+      tintHex: bodyTints[Math.floor(rand() * bodyTints.length)],
+      hasCrown: rand() < 0.85,
+      hasAntenna: rand() < 0.65,
+      isHex: rand() < 0.25,
+    });
   }
 
   const boxSkyscrapers = skyscrapers.filter((b) => !b.isHex);
@@ -873,6 +998,171 @@ export function buildCyberMegapolisScenery(
   }
 
   // =========================================================================
+  // 3B. UNDER-ROAD CYBER PILLARS ALONG THE CENTER OF THE ROAD
+  // =========================================================================
+  interface CyberCenterPillar {
+    x: number;
+    y: number;
+    z: number;
+    h: number;
+    rotY: number;
+    accentHex: number;
+  }
+  const cyberPillars: CyberCenterPillar[] = [];
+
+  for (const seg of layout.roadSegments) {
+    const segLen = seg.endS - seg.startS;
+    const stepS = 26;
+    const count = Math.max(2, Math.floor((segLen - 12) / stepS));
+    for (let i = 0; i <= count; i++) {
+      const s = seg.startS + 6 + (count > 0 ? (i / count) * (segLen - 12) : 0);
+      const sample = sampleTrack(cfg, s);
+      const trackYaw = Math.atan2(sample.tangent.x, sample.tangent.z);
+      const topY = sample.pos.y - 0.36;
+      const pHeight = Math.max(30, topY - streetFloorY);
+
+      cyberPillars.push({
+        x: sample.pos.x,
+        y: topY - pHeight * 0.5,
+        z: sample.pos.z,
+        h: pHeight,
+        rotY: trackYaw,
+        accentHex: i % 2 === 0 ? 0x2cf4ff : 0xff3ca6,
+      });
+    }
+  }
+
+  if (cyberPillars.length > 0) {
+    const pillarShaftGeo = new THREE.CylinderGeometry(1.9, 2.5, 1, 8);
+    const pillarCapGeo = new THREE.BoxGeometry(8.2, 2.2, 4.6);
+    const pillarCollarGeo = new THREE.CylinderGeometry(2.65, 2.65, 0.72, 8);
+    const pillarStripGeo = new THREE.BoxGeometry(0.42, 1, 4.4);
+
+    const pillarMetalMat = new THREE.MeshStandardMaterial({
+      color: 0x131936,
+      roughness: 0.32,
+      metalness: 0.78,
+    });
+    const pillarNeonMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+    const shaftMesh = new THREE.InstancedMesh(pillarShaftGeo, pillarMetalMat, cyberPillars.length);
+    const capMesh = new THREE.InstancedMesh(pillarCapGeo, pillarMetalMat, cyberPillars.length);
+    const collarMesh = new THREE.InstancedMesh(pillarCollarGeo, pillarNeonMat, cyberPillars.length * 2);
+    const stripMesh = new THREE.InstancedMesh(pillarStripGeo, pillarNeonMat, cyberPillars.length);
+
+    for (let i = 0; i < cyberPillars.length; i++) {
+      const p = cyberPillars[i];
+      const topY = p.y + p.h * 0.5;
+      dummy.rotation.set(0, p.rotY, 0);
+
+      // Main octagonal cyber support column in the center under the road
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.scale.set(1, p.h, 1);
+      dummy.updateMatrix();
+      shaftMesh.setMatrixAt(i, dummy.matrix);
+
+      // Flared cyber viaduct capital bracket flush under the road deck
+      dummy.position.set(p.x, topY - 1.05, p.z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      capMesh.setMatrixAt(i, dummy.matrix);
+
+      // Glowing neon vertical cyber core strip running down the pillar
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.scale.set(1, p.h * 0.96, 1);
+      dummy.updateMatrix();
+      stripMesh.setMatrixAt(i, dummy.matrix);
+      stripMesh.setColorAt(i, colorTmp.setHex(p.accentHex));
+
+      // Upper & mid glowing neon structural collars
+      dummy.position.set(p.x, topY - 3.4, p.z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      collarMesh.setMatrixAt(i * 2, dummy.matrix);
+      collarMesh.setColorAt(i * 2, colorTmp.setHex(p.accentHex));
+
+      dummy.position.set(p.x, topY - 18.0, p.z);
+      dummy.updateMatrix();
+      collarMesh.setMatrixAt(i * 2 + 1, dummy.matrix);
+      collarMesh.setColorAt(i * 2 + 1, colorTmp.setHex(p.accentHex === 0x2cf4ff ? 0xff3ca6 : 0x2cf4ff));
+    }
+
+    shaftMesh.instanceMatrix.needsUpdate = true;
+    capMesh.instanceMatrix.needsUpdate = true;
+    collarMesh.instanceMatrix.needsUpdate = true;
+    stripMesh.instanceMatrix.needsUpdate = true;
+    if (collarMesh.instanceColor) collarMesh.instanceColor.needsUpdate = true;
+    if (stripMesh.instanceColor) stripMesh.instanceColor.needsUpdate = true;
+    trackGroup.add(shaftMesh, capMesh, collarMesh, stripMesh);
+  }
+
+  // =========================================================================
+  // 3C. CYBER STREET FLOORING & ANIMATED CYBER MIST BELOW THE TRACK
+  // =========================================================================
+  const streetGeo = new THREE.PlaneGeometry(2100, 2100);
+  streetGeo.rotateX(-Math.PI / 2);
+  const streetMat = new THREE.MeshStandardMaterial({
+    map: tex.cyberStreetMap,
+    emissiveMap: tex.cyberStreetMap,
+    emissive: new THREE.Color(0xc2d8ff),
+    emissiveIntensity: 0.55,
+    roughness: 0.36,
+    metalness: 0.45,
+  });
+  const streetFloor = new THREE.Mesh(streetGeo, streetMat);
+  streetFloor.position.set(centroid.x, streetFloorY, centroid.z);
+  trackGroup.add(streetFloor);
+
+  const cyberMistUniforms = {
+    uTime: { value: 0 },
+  };
+  const createCyberMistMat = (opacity: number, tintA: number, tintB: number) =>
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: cyberMistUniforms.uTime,
+        uOpacity: { value: opacity },
+        uColorA: { value: new THREE.Color(tintA) },
+        uColorB: { value: new THREE.Color(tintB) },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        varying vec2 vUv;
+
+        void main() {
+          vec2 p = vUv * 12.0;
+          float w1 = sin(p.x * 1.4 + uTime * 0.22) * cos(p.y * 1.2 - uTime * 0.18);
+          float w2 = sin((p.x + p.y) * 0.9 - uTime * 0.15) * 0.5 + 0.5;
+          float w3 = cos(p.x * 2.3 - p.y * 1.9 + uTime * 0.26) * 0.5 + 0.5;
+          float cloud = clamp(0.45 + 0.35 * w1 + 0.28 * w2 * w3, 0.0, 1.0);
+          float edgeFade = 1.0 - smoothstep(0.38, 0.5, length(vUv - 0.5));
+          vec3 col = mix(uColorA, uColorB, w2);
+          gl_FragColor = vec4(col, cloud * edgeFade * uOpacity);
+        }
+      `,
+    });
+
+  const mistGeo = new THREE.PlaneGeometry(2000, 2000);
+  mistGeo.rotateX(-Math.PI / 2);
+  const cyberMistLow = new THREE.Mesh(mistGeo, createCyberMistMat(0.42, 0x1b1748, 0x264b78));
+  cyberMistLow.position.set(centroid.x, streetFloorY + 14, centroid.z);
+  const cyberMistMid = new THREE.Mesh(mistGeo, createCyberMistMat(0.24, 0x3b1f5e, 0x1e6088));
+  cyberMistMid.position.set(centroid.x, streetFloorY + 28, centroid.z);
+  trackGroup.add(cyberMistLow, cyberMistMid);
+
+  // =========================================================================
   // 4. START / FINISH ZONE: BIG ROW OF SPECTATOR BENCHES / GRANDSTANDS
   //    AND LARGE GLOWING PLASMA SCREENS SHOWING GAME LOGO
   // =========================================================================
@@ -1064,8 +1354,19 @@ export function buildCyberMegapolisScenery(
     }
   }
 
+  const update = (_dt: number, elapsed: number): void => {
+    cyberMistUniforms.uTime.value = elapsed;
+  };
+
   return {
     animated,
-    textures: [tex.skyscraperMap, tex.apartmentMap, tex.plasmaLogoMap, tex.benchCrowdMap],
+    update,
+    textures: [
+      tex.skyscraperMap,
+      tex.apartmentMap,
+      tex.cyberStreetMap,
+      tex.plasmaLogoMap,
+      tex.benchCrowdMap,
+    ],
   };
 }

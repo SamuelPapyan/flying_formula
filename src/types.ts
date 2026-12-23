@@ -33,6 +33,7 @@ export interface LeaderboardEntry {
 export interface SaveData {
   schemaVersion: number;
   coins: number;
+  lastTrackId: TrackId;
   upgrades: UpgradeLevels;
   settings: SettingsData;
   leaderboard: Record<TrackId, LeaderboardEntry>;
@@ -87,6 +88,7 @@ export interface GameHandle {
     resolvedTimeOfDay: ResolvedTimeOfDay;
     holidayMode: boolean;
     trackId: TrackId;
+    lastTrackId: TrackId;
     score: number;
     lives: number;
     coins: number;

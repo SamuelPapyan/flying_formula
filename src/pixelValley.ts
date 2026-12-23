@@ -23,6 +23,7 @@ interface CachedPixelTextures {
   barkMap: THREE.CanvasTexture;
   leavesMap: THREE.CanvasTexture;
   waterMap: THREE.CanvasTexture;
+  waterfallMap: THREE.CanvasTexture;
   bubbleMap: THREE.CanvasTexture;
   plasmaLogoCanvas: HTMLCanvasElement;
   plasmaLogoMap: THREE.CanvasTexture;
@@ -216,6 +217,50 @@ function createPixelWaterTexture(): THREE.CanvasTexture {
   }
 
   return makePixelTexture(canvas);
+}
+
+/**
+ * Crisp 32x64 pixel-art waterfall texture with vertical rushing water bands
+ * and bright white pixel foam streaks for cascading down road edges.
+ */
+function createPixelWaterfallTexture(): THREE.CanvasTexture {
+  const w = 32;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const rand = mulberry32(99173);
+
+  const cols = ['#0e84d4', '#16a3ec', '#22bdfa', '#1393e0', '#2ed1ff'];
+  for (let x = 0; x < w; x++) {
+    const baseCol = cols[x % cols.length];
+    ctx.fillStyle = baseCol;
+    ctx.fillRect(x, 0, 1, h);
+    for (let y = 0; y < h; y++) {
+      if (rand() < 0.28) {
+        ctx.fillStyle = cols[Math.floor(rand() * cols.length)];
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  // Vertical rushing white & bright-aqua pixel foam streaks (wrapping cleanly)
+  for (let i = 0; i < 30; i++) {
+    const sx = Math.floor(rand() * (w - 1));
+    const sy = Math.floor(rand() * h);
+    const sw = rand() < 0.45 ? 2 : 1;
+    const sh = 5 + Math.floor(rand() * 14);
+    ctx.fillStyle = i % 3 === 0 ? '#ffffff' : '#aef7ff';
+    ctx.fillRect(sx, sy, sw, sh);
+    if (sy + sh > h) {
+      ctx.fillRect(sx, sy - h, sw, sh);
+    }
+  }
+
+  const tex = makePixelTexture(canvas);
+  tex.repeat.set(3, 2.5);
+  return tex;
 }
 
 /**
@@ -442,6 +487,7 @@ function getPixelTextures(): CachedPixelTextures {
       barkMap: createPixelBarkTexture(),
       leavesMap: createPixelLeavesTexture(),
       waterMap: createPixelWaterTexture(),
+      waterfallMap: createPixelWaterfallTexture(),
       bubbleMap: createPixelBubbleTexture(),
       plasmaLogoCanvas: plasma.canvas,
       plasmaLogoMap: plasma.tex,
@@ -820,6 +866,148 @@ export function buildPixelValleyScenery(
   }
 
   // =========================================================================
+  // 1B. RICH ENVIRONMENT BACKGROUND: PIXELATED HILLS & PIXELATED VALLEY FLOOR
+  // =========================================================================
+  const centroid = new THREE.Vector3();
+  for (const p of trackPts) centroid.add(p);
+  centroid.divideScalar(Math.max(1, trackPts.length));
+
+  // Wide pixelated meadow floor below the valley to hide any void under distant hills
+  const valleyFloorTex = tex.biomes[0].topMap.clone();
+  valleyFloorTex.needsUpdate = true;
+  valleyFloorTex.wrapS = THREE.RepeatWrapping;
+  valleyFloorTex.wrapT = THREE.RepeatWrapping;
+  valleyFloorTex.repeat.set(68, 68);
+  const valleyFloorMat = new THREE.MeshStandardMaterial({
+    map: valleyFloorTex,
+    color: 0x6ec97a,
+    roughness: 0.88,
+    metalness: 0.04,
+  });
+  const valleyFloorGeo = new THREE.PlaneGeometry(1900, 1900);
+  valleyFloorGeo.rotateX(-Math.PI / 2);
+  const valleyFloor = new THREE.Mesh(valleyFloorGeo, valleyFloorMat);
+  valleyFloor.position.set(centroid.x, -34, centroid.z);
+  trackGroup.add(valleyFloor);
+
+  // Panoramic 360-degree ring of monumental stepped pixelated hills across all 3 biomes
+  const bgHillCount = 115;
+  for (let i = 0; i < bgHillCount; i++) {
+    const ang = (i / bgHillCount) * Math.PI * 2 + (rand() - 0.5) * 0.08;
+    const ringTier = i % 3;
+    const radius = ringTier === 0 ? 250 + rand() * 110 : ringTier === 1 ? 370 + rand() * 120 : 500 + rand() * 140;
+    const hx = centroid.x + Math.cos(ang) * radius;
+    const hz = centroid.z + Math.sin(ang) * radius;
+    const hPos = new THREE.Vector3(hx, 0, hz);
+    if (!isClearOfTrackXZ(hPos, trackPts, halfW + 52)) continue;
+
+    const biome = (i % 3) as 0 | 1 | 2;
+    const baseW = (44 + rand() * 36) * (ringTier === 2 ? 1.35 : 1.0);
+    const baseD = (44 + rand() * 36) * (ringTier === 2 ? 1.35 : 1.0);
+    const tiers = 3 + Math.floor(rand() * 3); // 3..5 stepped pixelated hill tiers
+    const baseY = -36;
+    const yaw = Math.floor(rand() * 4) * (Math.PI * 0.5);
+    addSteppedCubicHill(hx, baseY, hz, baseW, baseD, tiers, yaw, biome, rand() < 0.7);
+  }
+
+  // =========================================================================
+  // 1C. UNDER-ROAD CUBIC WOODEN PILLARS ON LEFT & RIGHT EDGES OF THE ROAD
+  // =========================================================================
+  interface WoodPillarEntry {
+    x: number;
+    y: number;
+    z: number;
+    sx: number;
+    sy: number;
+    sz: number;
+    rotY: number;
+    colorHex: number;
+  }
+
+  const woodPillars: WoodPillarEntry[] = [];
+  const woodCaps: WoodPillarEntry[] = [];
+  const woodCrossBeams: WoodPillarEntry[] = [];
+  const woodShades = [0x8b5630, 0x7a4a28, 0x996138, 0x6e4021];
+  const pillarFloorY = -44;
+
+  for (const seg of layout.roadSegments) {
+    const segLen = seg.endS - seg.startS;
+    const stepS = 24;
+    const count = Math.max(2, Math.floor((segLen - 10) / stepS));
+    for (let i = 0; i <= count; i++) {
+      const s = seg.startS + 5 + (count > 0 ? (i / count) * (segLen - 10) : 0);
+      const sample = sampleTrack(cfg, s);
+      const trackYaw = Math.atan2(sample.tangent.x, sample.tangent.z);
+      const topY = sample.pos.y - 0.36;
+      const pHeight = Math.max(24, topY - pillarFloorY);
+
+      // Horizontal cubic wooden cross-beam connecting left & right edge pillars under the road
+      woodCrossBeams.push({
+        x: sample.pos.x,
+        y: topY - 1.25,
+        z: sample.pos.z,
+        sx: cfg.roadWidth - 0.6,
+        sy: 1.5,
+        sz: 1.85,
+        rotY: trackYaw,
+        colorHex: 0x6b3e1f,
+      });
+
+      for (const side of [-1, 1]) {
+        const edgePos = sample.pos.clone().addScaledVector(sample.right, side * (halfW - 1.15));
+        const shade = woodShades[(i + (side > 0 ? 1 : 0)) % woodShades.length];
+
+        // Main chunky cubic wooden pillar shaft descending from road edge
+        woodPillars.push({
+          x: edgePos.x,
+          y: topY - pHeight * 0.5,
+          z: edgePos.z,
+          sx: 2.35,
+          sy: pHeight,
+          sz: 2.35,
+          rotY: trackYaw,
+          colorHex: shade,
+        });
+
+        // Wider cubic wooden capital block directly under the road edge
+        woodCaps.push({
+          x: edgePos.x,
+          y: topY - 0.95,
+          z: edgePos.z,
+          sx: 3.25,
+          sy: 1.9,
+          sz: 3.25,
+          rotY: trackYaw,
+          colorHex: 0x5c3419,
+        });
+      }
+    }
+  }
+
+  if (woodPillars.length > 0) {
+    const pillarBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const woodPillarMat = new THREE.MeshStandardMaterial({
+      map: tex.barkMap,
+      roughness: 0.84,
+      metalness: 0.05,
+    });
+    const allWoodPieces = [...woodPillars, ...woodCaps, ...woodCrossBeams];
+    const woodMesh = new THREE.InstancedMesh(pillarBoxGeo, woodPillarMat, allWoodPieces.length);
+    for (let i = 0; i < allWoodPieces.length; i++) {
+      const w = allWoodPieces[i];
+      dummy.position.set(w.x, w.y, w.z);
+      dummy.rotation.set(0, w.rotY, 0);
+      dummy.scale.set(w.sx, w.sy, w.sz);
+      dummy.updateMatrix();
+      woodMesh.setMatrixAt(i, dummy.matrix);
+      woodMesh.setColorAt(i, colorTmp.setHex(w.colorHex));
+    }
+    woodMesh.instanceMatrix.needsUpdate = true;
+    if (woodMesh.instanceColor) woodMesh.instanceColor.needsUpdate = true;
+    trackGroup.add(woodMesh);
+  }
+
+  // =========================================================================
   // 2. AIR ZONES: CUBIC RIVER BELOW THE RINGS + STEPPED VOXEL RIVERBANKS
   //    + RISING PIXEL BUBBLE PARTICLES
   // =========================================================================
@@ -1122,6 +1310,80 @@ export function buildPixelValleyScenery(
   }
 
   // =========================================================================
+  // 2B. PIXEL WATERFALLS UNDER ROAD EDGES BEFORE & AFTER AIR ZONES
+  // =========================================================================
+  const pixelWaterfallMat = new THREE.MeshStandardMaterial({
+    map: tex.waterfallMap,
+    emissiveMap: tex.waterfallMap,
+    emissive: new THREE.Color(0x52e8ff),
+    emissiveIntensity: 0.45,
+    roughness: 0.24,
+    metalness: 0.12,
+  });
+  const pixelEdgeFoamMat = new THREE.MeshStandardMaterial({
+    color: 0xeaffff,
+    emissive: 0x7ef7ff,
+    emissiveIntensity: 0.5,
+    roughness: 0.38,
+  });
+  const pixelEdgeRockMat = new THREE.MeshStandardMaterial({
+    map: tex.biomes[0].bottomMap,
+    roughness: 0.85,
+    metalness: 0.05,
+  });
+
+  const wfTotalW = cfg.roadWidth + 2.8;
+  const wfDropH = 26;
+  const wfColCount = 7;
+  const wfColW = wfTotalW / wfColCount;
+  const wfBackGeo = new THREE.BoxGeometry(wfTotalW + 1.2, wfDropH, 6.4);
+  const wfColGeo = new THREE.BoxGeometry(wfColW + 0.12, wfDropH, 1.35);
+  const wfLipFoamGeo = new THREE.BoxGeometry(wfColW * 0.92, 1.05, 1.65);
+  const wfSplashCubeGeo = new THREE.BoxGeometry(2.6, 1.8, 2.6);
+
+  for (const zone of layout.airZones) {
+    const edgeSpecs: Array<{ s: number; dir: number }> = [
+      { s: zone.startS, dir: 1 },
+      { s: zone.endS, dir: -1 },
+    ];
+    for (const edge of edgeSpecs) {
+      const sample = sampleTrack(cfg, edge.s);
+      const wfGroup = new THREE.Group();
+      wfGroup.position.copy(sample.pos);
+      wfGroup.lookAt(sample.pos.clone().addScaledVector(sample.tangent, edge.dir));
+
+      // Solid voxel backing cliff tucked behind the waterfall under the road slab
+      const backing = new THREE.Mesh(wfBackGeo, pixelEdgeRockMat);
+      backing.position.set(0, -0.35 - wfDropH * 0.5, -3.7);
+      wfGroup.add(backing);
+
+      // 7 chunky staggered pixel waterfall columns cascading straight down into the cubic river
+      for (let c = 0; c < wfColCount; c++) {
+        const cx = (c - (wfColCount - 1) * 0.5) * wfColW;
+        const zStagger = (c % 2 === 0 ? 0.35 : -0.05) + (c === 3 ? 0.25 : 0);
+
+        const col = new THREE.Mesh(wfColGeo, pixelWaterfallMat);
+        col.position.set(cx, -0.35 - wfDropH * 0.5, zStagger);
+        wfGroup.add(col);
+
+        // Chunky pixel foam lip right under the road edge where water spills over
+        const lipFoam = new THREE.Mesh(wfLipFoamGeo, pixelEdgeFoamMat);
+        lipFoam.position.set(cx, -0.78, zStagger + 0.45);
+        wfGroup.add(lipFoam);
+
+        // Billowing voxel splash foam cubes at the cubic river surface (y = -16.5)
+        const splash = new THREE.Mesh(wfSplashCubeGeo, pixelEdgeFoamMat);
+        const splashScale = 0.85 + (c % 3) * 0.24;
+        splash.scale.set(splashScale, splashScale * 0.85, splashScale);
+        splash.position.set(cx, -16.1, zStagger + 1.15 + (c % 2) * 0.65);
+        wfGroup.add(splash);
+      }
+
+      trackGroup.add(wfGroup);
+    }
+  }
+
+  // =========================================================================
   // 3. START / FINISH ZONE: BIG ROW OF SPECTATOR BENCHES / GRANDSTANDS
   //    AND LARGE PLASMA SCREENS SHOWING «НЕБЕСНЫЙ ФОРСАЖ» / "FLYING FORMULA"
   // =========================================================================
@@ -1315,9 +1577,10 @@ export function buildPixelValleyScenery(
     }
   }
 
-  // Per-frame animation updater: flows the cubic river texture & rises pixel bubbles
+  // Per-frame animation updater: flows the cubic river & pixel waterfall textures & rises pixel bubbles
   const update = (dt: number, elapsed: number) => {
     tex.waterMap.offset.y = (tex.waterMap.offset.y + dt * 0.42) % 1;
+    tex.waterfallMap.offset.y = (tex.waterfallMap.offset.y + dt * 0.92) % 1;
 
     if (bubbleMesh && bubbles.length > 0) {
       for (let i = 0; i < bubbles.length; i++) {
@@ -1360,6 +1623,7 @@ export function buildPixelValleyScenery(
       tex.barkMap,
       tex.leavesMap,
       tex.waterMap,
+      tex.waterfallMap,
       tex.bubbleMap,
       tex.plasmaLogoMap,
       tex.benchCrowdMap,

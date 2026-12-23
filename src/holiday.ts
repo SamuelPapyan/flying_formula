@@ -213,6 +213,7 @@ export function drawPlasmaHolidayFrame(ctx: CanvasRenderingContext2D): void {
 // ============================================================================
 
 let cachedCandyCaneTex: THREE.CanvasTexture | null = null;
+let cachedCandyCaneTubeTex: THREE.CanvasTexture | null = null;
 let cachedSnowflakeTex: THREE.CanvasTexture | null = null;
 
 function getCandyCaneTexture(): THREE.CanvasTexture {
@@ -225,7 +226,7 @@ function getCandyCaneTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#fff8f8';
   ctx.fillRect(0, 0, 128, 128);
 
-  // Diagonal red & thin gold peppermint stripes
+  // Diagonal red & thin gold peppermint stripes (used on start/finish arch pillar wraps)
   ctx.fillStyle = '#e11d48';
   for (let d = -128; d < 256; d += 32) {
     ctx.beginPath();
@@ -253,6 +254,61 @@ function getCandyCaneTexture(): THREE.CanvasTexture {
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(1, 5);
   cachedCandyCaneTex = tex;
+  return tex;
+}
+
+/**
+ * Crisp 45-degree diagonal peppermint stripe texture mapped to TubeGeometry
+ * candy canes. With cane length ~5.8m and circumference ~1.51m (ratio ~3.85),
+ * repeat(4, 1) gives ~1:1 physical aspect so diagonal canvas stripes wrap at a
+ * true 45-degree angle with zero seam.
+ */
+function getCandyCaneTubeTexture(): THREE.CanvasTexture {
+  if (cachedCandyCaneTubeTex) return cachedCandyCaneTubeTex;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Clean snowy peppermint white base
+  ctx.fillStyle = '#fffafa';
+  ctx.fillRect(0, 0, size, size);
+
+  // 4 evenly spaced 45-degree diagonal crimson stripes + thin gold accent lines
+  // Because stripeCount is an integer and slope is 1 (45°), tiling is 100% seamless in U and V.
+  const stripeCount = 4;
+  const pitch = size / stripeCount; // 64 px
+  const redWidth = 18;
+  const goldWidth = 3.5;
+
+  for (let d = -size; d < size * 2; d += pitch) {
+    ctx.fillStyle = '#e11d48';
+    ctx.beginPath();
+    ctx.moveTo(d, 0);
+    ctx.lineTo(d + redWidth, 0);
+    ctx.lineTo(d + redWidth + size, size);
+    ctx.lineTo(d + size, size);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.moveTo(d + redWidth + 3.5, 0);
+    ctx.lineTo(d + redWidth + 3.5 + goldWidth, 0);
+    ctx.lineTo(d + redWidth + 3.5 + goldWidth + size, size);
+    ctx.lineTo(d + redWidth + 3.5 + size, size);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 1);
+  tex.anisotropy = 4;
+  cachedCandyCaneTubeTex = tex;
   return tex;
 }
 
@@ -454,6 +510,7 @@ interface PropPalette {
   snowMat: THREE.MeshStandardMaterial;
   starMat: THREE.MeshStandardMaterial;
   candyMat: THREE.MeshStandardMaterial;
+  candyTubeMat: THREE.MeshStandardMaterial;
   giftMats: THREE.MeshStandardMaterial[];
   ribbonMats: THREE.MeshStandardMaterial[];
   bulbMats: THREE.MeshStandardMaterial[];
@@ -498,7 +555,7 @@ function getPropPalette(): PropPalette {
     ribbonXGeo: new THREE.BoxGeometry(1.04, 1.03, 0.18),
     ribbonZGeo: new THREE.BoxGeometry(0.18, 1.03, 1.04),
     bowGeo: new THREE.TorusGeometry(0.19, 0.055, 6, 12),
-    caneGeo: new THREE.TubeGeometry(caneCurve, 22, 0.24, 10, false),
+    caneGeo: new THREE.TubeGeometry(caneCurve, 28, 0.24, 16, false),
 
     trunkMat: new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.85 }),
     pineMat: new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.68 }),
@@ -521,6 +578,13 @@ function getPropPalette(): PropPalette {
       emissiveIntensity: 0.35,
       roughness: 0.25,
       metalness: 0.12,
+    }),
+    candyTubeMat: new THREE.MeshStandardMaterial({
+      map: getCandyCaneTubeTexture(),
+      emissive: 0x3b0814,
+      emissiveIntensity: 0.22,
+      roughness: 0.24,
+      metalness: 0.1,
     }),
     giftMats: giftColors.map(
       (c) =>
@@ -643,7 +707,7 @@ export function createGiftBox(
 export function createCandyCane(scale = 1): THREE.Group {
   const p = getPropPalette();
   const g = new THREE.Group();
-  const mesh = new THREE.Mesh(p.caneGeo, p.candyMat);
+  const mesh = new THREE.Mesh(p.caneGeo, p.candyTubeMat);
   g.add(mesh);
   g.scale.setScalar(scale);
   return g;

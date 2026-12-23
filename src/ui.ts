@@ -198,6 +198,7 @@ export class GameUI {
     this.renderLanguageSwitcher();
     this.renderTimeOfDaySwitcher();
     this.bindEvents();
+    this.initDeviceInputMode();
     this.updateControlsTip();
     window.addEventListener('resize', () => this.resizeConfettiCanvas());
   }
@@ -415,12 +416,52 @@ export class GameUI {
     el.addEventListener('pointerleave', onUp);
   }
 
+  private isMobileTouchDevice(): boolean {
+    const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const noHover = window.matchMedia?.('(hover: none)').matches ?? false;
+    const uaMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet/i.test(
+      navigator.userAgent || '',
+    );
+    const hasTouch = (navigator.maxTouchPoints ?? 0) > 0 || 'ontouchstart' in window;
+    return coarsePointer || (noHover && hasTouch) || (uaMobile && hasTouch);
+  }
+
+  private applyDeviceInputMode(isMobile: boolean): void {
+    document.body.classList.toggle('is-mobile-touch', isMobile);
+    document.body.classList.toggle('is-desktop', !isMobile);
+    if (!isMobile) {
+      this.steerLeftPressed = false;
+      this.steerRightPressed = false;
+    }
+    this.updateControlsTip();
+  }
+
+  private initDeviceInputMode(): void {
+    this.applyDeviceInputMode(this.isMobileTouchDevice());
+
+    const mq = window.matchMedia?.('(pointer: coarse)');
+    mq?.addEventListener?.('change', () => {
+      this.applyDeviceInputMode(this.isMobileTouchDevice());
+    });
+
+    // If a touch interaction is actually received on a hybrid/emulated device, reveal touch steering controls
+    window.addEventListener(
+      'touchstart',
+      () => {
+        if (!document.body.classList.contains('is-mobile-touch')) {
+          this.applyDeviceInputMode(true);
+        }
+      },
+      { passive: true, once: true },
+    );
+  }
+
   private updateControlsTip(): void {
     const tip = document.getElementById('hud-controls-tip');
     if (!tip) return;
-    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    const isMobile = document.body.classList.contains('is-mobile-touch');
     const dict = t();
-    tip.textContent = coarse ? dict.hudControlsTouch : dict.hudControlsDesktop;
+    tip.textContent = isMobile ? dict.hudControlsTouch : dict.hudControlsDesktop;
   }
 
   applyLanguage(lang: LanguageCode, save?: SaveData): void {
@@ -457,6 +498,16 @@ export class GameUI {
       const val = dict[key];
       if (typeof val === 'string') {
         el.setAttribute('aria-label', val);
+      }
+    });
+
+    // title tooltip attributes (e.g. main menu icon buttons)
+    document.querySelectorAll<HTMLElement>('[data-i18n-title]').forEach((el) => {
+      const key = el.dataset.i18nTitle as keyof typeof dict | undefined;
+      if (!key) return;
+      const val = dict[key];
+      if (typeof val === 'string') {
+        el.setAttribute('title', val);
       }
     });
 

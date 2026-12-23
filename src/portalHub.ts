@@ -14,6 +14,7 @@ export interface PortalHubBuildResult {
 
 interface CachedPortalTextures {
   circuitBoardMap: THREE.CanvasTexture;
+  blackMetalFloorMap: THREE.CanvasTexture;
   plasmaLogoCanvas: HTMLCanvasElement;
   plasmaLogoMap: THREE.CanvasTexture;
   plasmaLogoLang: LanguageCode;
@@ -367,6 +368,81 @@ function createParticleGlowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/**
+ * Brushed obsidian-black industrial metal deck plating texture with beveled panel
+ * seams, corner rivets, and subtle metallic sheen for the Portal Hub floor below.
+ */
+function createBlackMetalFloorTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = mulberry32(40412);
+
+  // Deep matte obsidian-black brushed metal base
+  ctx.fillStyle = '#07090f';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle horizontal brushed-steel micro-grain
+  for (let i = 0; i < 420; i++) {
+    const y = rand() * size;
+    const x = rand() * size;
+    const w = 18 + rand() * 84;
+    ctx.fillStyle = rand() < 0.5 ? 'rgba(255, 255, 255, 0.035)' : 'rgba(56, 189, 248, 0.025)';
+    ctx.fillRect(x, y, w, 1.5);
+  }
+
+  // 4x4 heavy bolted black steel floor plates
+  const cells = 4;
+  const step = size / cells;
+  for (let gx = 0; gx < cells; gx++) {
+    for (let gy = 0; gy < cells; gy++) {
+      const px = gx * step;
+      const py = gy * step;
+
+      // Plate bevel highlight & recessed seam
+      ctx.fillStyle = (gx + gy) % 2 === 0 ? '#0b101b' : '#090d16';
+      ctx.fillRect(px + 3, py + 3, step - 6, step - 6);
+
+      ctx.strokeStyle = '#020408';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(px + 2, py + 2, step - 4, step - 4);
+
+      ctx.strokeStyle = 'rgba(148, 184, 218, 0.14)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(px + 6, py + 6, step - 12, step - 12);
+
+      // Corner metallic rivets
+      ctx.fillStyle = 'rgba(200, 224, 245, 0.25)';
+      const pad = 12;
+      for (const [rx, ry] of [
+        [px + pad, py + pad],
+        [px + step - pad, py + pad],
+        [px + pad, py + step - pad],
+        [px + step - pad, py + step - pad],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Thin glowing ice-blue architectural seam line along major tile edge
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+  ctx.fillRect(0, 0, size, 2);
+  ctx.fillRect(0, 0, 2, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(22, 22);
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function getPortalTextures(): CachedPortalTextures {
   const lang = getLanguage();
   const holiday = isHolidayMode();
@@ -374,6 +450,7 @@ function getPortalTextures(): CachedPortalTextures {
     const plasma = createPortalPlasmaLogoTexture(lang);
     cachedTextures = {
       circuitBoardMap: createCircuitBoardTexture(),
+      blackMetalFloorMap: createBlackMetalFloorTexture(),
       plasmaLogoCanvas: plasma.canvas,
       plasmaLogoMap: plasma.tex,
       plasmaLogoLang: lang,
@@ -1163,7 +1240,80 @@ export function buildPortalHubScenery(
     }
   }
 
-  // Render all Plasma Tube Network Edges as a single crisp LineSegments draw call
+  // =========================================================================
+  // 3B. RICH ENVIRONMENT BACKGROUND: 3D NETWORKS WITH VERTICES, EDGES &
+  //     ANIMATED PARTICLES TRAVELING FROM ONE VERTEX TO ANOTHER
+  // =========================================================================
+  const centroid = new THREE.Vector3();
+  for (const p of trackPts) centroid.add(p);
+  centroid.divideScalar(Math.max(1, trackPts.length));
+
+  const bgNodes: THREE.Vector3[] = [];
+  const bgNodeCount = 210;
+  for (let i = 0; i < bgNodeCount; i++) {
+    const ang = (i / bgNodeCount) * Math.PI * 2 + (rand() - 0.5) * 0.08;
+    const tier = i % 3;
+    const radius =
+      tier === 0
+        ? 215 + rand() * 115
+        : tier === 1
+          ? 345 + rand() * 120
+          : 470 + rand() * 135;
+    const nx = centroid.x + Math.cos(ang) * radius;
+    const nz = centroid.z + Math.sin(ang) * radius;
+    const ny = -24 + rand() * 210;
+    const pt = new THREE.Vector3(nx, ny, nz);
+    if (!isClearOfTrackXZ(pt, trackPts, halfW + 38)) continue;
+    bgNodes.push(pt);
+    allVertexNodes.push(pt);
+  }
+
+  // Also add elevated sky constellation vertices arching high above the arena
+  for (let i = 0; i < 42; i++) {
+    const ang = rand() * Math.PI * 2;
+    const rad = 95 + rand() * 260;
+    const pt = new THREE.Vector3(
+      centroid.x + Math.cos(ang) * rad,
+      115 + rand() * 115,
+      centroid.z + Math.sin(ang) * rad,
+    );
+    bgNodes.push(pt);
+    allVertexNodes.push(pt);
+  }
+
+  // Connect each background vertex to its 3-4 nearest neighbors to form rich 3D network graphs
+  const maxBgEdgeDistSq = 155 * 155;
+  const seenBgPairs = new Set<number>();
+  for (let i = 0; i < bgNodes.length; i++) {
+    const a = bgNodes[i];
+    const neighbors: Array<{ idx: number; distSq: number }> = [];
+    for (let j = 0; j < bgNodes.length; j++) {
+      if (i === j) continue;
+      const distSq = a.distanceToSquared(bgNodes[j]);
+      if (distSq < maxBgEdgeDistSq && distSq > 400) {
+        neighbors.push({ idx: j, distSq });
+      }
+    }
+    neighbors.sort((u, v) => u.distSq - v.distSq);
+    const kMax = Math.min(4, neighbors.length);
+    for (let k = 0; k < kMax; k++) {
+      const j = neighbors[k].idx;
+      const key = i < j ? i * 1000 + j : j * 1000 + i;
+      if (seenBgPairs.has(key)) continue;
+      seenBgPairs.add(key);
+      const b = bgNodes[j];
+      allNetworkEdges.push({
+        ax: a.x,
+        ay: a.y,
+        az: a.z,
+        bx: b.x,
+        by: b.y,
+        bz: b.z,
+      });
+    }
+  }
+
+  // Render all Network Edges (Air Zone plasma tubes + Background 3D Networks) as one crisp LineSegments draw call
   if (allNetworkEdges.length > 0) {
     const linePos = new Float32Array(allNetworkEdges.length * 6);
     const lineCol = new Float32Array(allNetworkEdges.length * 6);
@@ -1197,14 +1347,15 @@ export function buildPortalHubScenery(
     const lineMat = new THREE.LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.72,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     trackGroup.add(new THREE.LineSegments(lineGeo, lineMat));
   }
 
-  // Instanced Glowing Network Vertex Beacons
+  // Instanced Glowing Network Vertex Beacons (larger for distant background nodes so they read crisply)
+  const tubeNodeCount = allVertexNodes.length - bgNodes.length;
   if (allVertexNodes.length > 0) {
     const nodeGeo = new THREE.OctahedronGeometry(0.52, 0);
     const nodeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -1213,7 +1364,8 @@ export function buildPortalHubScenery(
       const p = allVertexNodes[i];
       dummy.position.copy(p);
       dummy.rotation.set(0, 0, 0);
-      const sc = i % 4 === 0 ? 1.35 : 0.9;
+      const isBg = i >= tubeNodeCount;
+      const sc = isBg ? (i % 3 === 0 ? 4.4 : 3.0) : i % 4 === 0 ? 1.35 : 0.9;
       dummy.scale.set(sc, sc, sc);
       dummy.updateMatrix();
       nodeMesh.setMatrixAt(i, dummy.matrix);
@@ -1224,8 +1376,8 @@ export function buildPortalHubScenery(
     trackGroup.add(nodeMesh);
   }
 
-  // Animated Connectivity Particles traveling along the Network Edges!
-  const particleCount = Math.min(720, Math.max(240, allNetworkEdges.length));
+  // Animated Connectivity Particles traveling from one vertex to another along ALL Network Edges!
+  const particleCount = Math.min(1250, Math.max(480, allNetworkEdges.length));
   const particlePositions = new Float32Array(particleCount * 3);
   const particleColors = new Float32Array(particleCount * 3);
   const particleEdgeIdx = new Int32Array(particleCount);
@@ -1236,7 +1388,7 @@ export function buildPortalHubScenery(
     const eIdx = Math.floor(rand() * allNetworkEdges.length);
     particleEdgeIdx[i] = eIdx;
     particleT[i] = rand();
-    particleSpeed[i] = (0.45 + rand() * 0.95) * (rand() < 0.5 ? 1 : -1);
+    particleSpeed[i] = (0.35 + rand() * 0.85) * (rand() < 0.5 ? 1 : -1);
 
     const isWhite = i % 3 === 0;
     colorTmp.setHex(isWhite ? 0xffffff : 0x38bdf8);
@@ -1256,11 +1408,11 @@ export function buildPortalHubScenery(
   particleGeo.setAttribute('position', particlePosAttr);
   particleGeo.setAttribute('color', new THREE.BufferAttribute(particleColors, 3));
   const particleMat = new THREE.PointsMaterial({
-    size: 3.1,
+    size: 4.0,
     map: tex.particleGlowMap,
     vertexColors: true,
     transparent: true,
-    opacity: 0.95,
+    opacity: 0.96,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     sizeAttenuation: true,
@@ -1389,6 +1541,190 @@ export function buildPortalHubScenery(
   portalGroup.add(crossRing);
 
   trackGroup.add(portalGroup);
+
+  // =========================================================================
+  // 4B. UNDER-ROAD LIGHT BLUE PLASMA PILLARS ALONG THE CENTER OF THE ROAD
+  //     + BLACK METAL FLOORING WITH WHITE MIST BELOW THE TRACK
+  // =========================================================================
+  const floorY = -66;
+
+  const opaquePlasmaMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: portalUniforms.uTime,
+    },
+    transparent: false,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalDir;
+      void main() {
+        vUv = uv;
+        vNormalDir = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vNormalDir;
+
+      void main() {
+        vec2 uv = vUv;
+        float flow1 = sin(uv.x * 16.0 + uv.y * 12.0 - uTime * 2.2) * 0.5 + 0.5;
+        float flow2 = cos(uv.x * 9.0 - uv.y * 18.0 + uTime * 1.6) * 0.5 + 0.5;
+        float veins = sin((uv.x * 22.0 + sin(uv.y * 8.0 - uTime * 1.4) * 1.8) + uTime * 1.1) * 0.5 + 0.5;
+        float pulse = pow(flow1 * flow2, 1.3);
+        float ribbon = smoothstep(0.68, 0.96, veins);
+
+        // Rich opaque light-blue plasma palette (#42c2ff -> #8be9ff -> #e0f9ff core filaments)
+        vec3 colDeep = vec3(0.24, 0.68, 0.94);
+        vec3 colLight = vec3(0.56, 0.88, 1.0);
+        vec3 colCore = vec3(0.88, 0.98, 1.0);
+
+        vec3 col = mix(colDeep, colLight, clamp(0.35 + pulse * 0.75, 0.0, 1.0));
+        col = mix(col, colCore, ribbon * 0.42);
+
+        // Bright plasma energy crest right under the road lip
+        float topCrest = smoothstep(0.88, 1.0, uv.y);
+        col += vec3(0.22, 0.30, 0.35) * topCrest;
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+
+  // Under-road center light-blue plasma pillars along every road segment
+  interface PlasmaCenterPillar {
+    x: number;
+    y: number;
+    z: number;
+    h: number;
+    rotY: number;
+  }
+  const plasmaPillars: PlasmaCenterPillar[] = [];
+
+  for (const seg of layout.roadSegments) {
+    const segLen = seg.endS - seg.startS;
+    const stepS = 26;
+    const count = Math.max(2, Math.floor((segLen - 12) / stepS));
+    for (let i = 0; i <= count; i++) {
+      const s = seg.startS + 6 + (count > 0 ? (i / count) * (segLen - 12) : 0);
+      const sample = sampleTrack(cfg, s);
+      const trackYaw = Math.atan2(sample.tangent.x, sample.tangent.z);
+      const topY = sample.pos.y - 0.36;
+      const pHeight = Math.max(30, topY - floorY);
+      plasmaPillars.push({
+        x: sample.pos.x,
+        y: topY - pHeight * 0.5,
+        z: sample.pos.z,
+        h: pHeight,
+        rotY: trackYaw,
+      });
+    }
+  }
+
+  if (plasmaPillars.length > 0) {
+    const plasmaShaftGeo = new THREE.CylinderGeometry(2.0, 2.35, 1, 12);
+    const plasmaCapGeo = new THREE.BoxGeometry(7.6, 2.0, 4.4);
+    const plasmaRingGeo = new THREE.TorusGeometry(2.55, 0.24, 8, 20);
+    plasmaRingGeo.rotateX(Math.PI / 2);
+
+    const plasmaShaftMesh = new THREE.InstancedMesh(plasmaShaftGeo, opaquePlasmaMat, plasmaPillars.length);
+    const plasmaCapMesh = new THREE.InstancedMesh(plasmaCapGeo, obsidianMat, plasmaPillars.length);
+    const plasmaRingMesh = new THREE.InstancedMesh(plasmaRingGeo, whiteGlowMat, plasmaPillars.length * 2);
+
+    for (let i = 0; i < plasmaPillars.length; i++) {
+      const p = plasmaPillars[i];
+      const topY = p.y + p.h * 0.5;
+      dummy.rotation.set(0, p.rotY, 0);
+
+      // Luminous light-blue plasma core pillar descending to the black metal floor
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.scale.set(1, p.h, 1);
+      dummy.updateMatrix();
+      plasmaShaftMesh.setMatrixAt(i, dummy.matrix);
+
+      // Obsidian containment collar tucked flush under the road deck
+      dummy.position.set(p.x, topY - 1.0, p.z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      plasmaCapMesh.setMatrixAt(i, dummy.matrix);
+
+      // White glowing plasma containment rings along the pillar
+      dummy.position.set(p.x, topY - 3.6, p.z);
+      dummy.updateMatrix();
+      plasmaRingMesh.setMatrixAt(i * 2, dummy.matrix);
+
+      dummy.position.set(p.x, topY - 19.0, p.z);
+      dummy.updateMatrix();
+      plasmaRingMesh.setMatrixAt(i * 2 + 1, dummy.matrix);
+    }
+
+    plasmaShaftMesh.instanceMatrix.needsUpdate = true;
+    plasmaCapMesh.instanceMatrix.needsUpdate = true;
+    plasmaRingMesh.instanceMatrix.needsUpdate = true;
+    trackGroup.add(plasmaShaftMesh, plasmaCapMesh, plasmaRingMesh);
+  }
+
+  // Black Metal Flooring below the Portal Hub track to completely hide the void
+  const metalFloorGeo = new THREE.PlaneGeometry(2100, 2100);
+  metalFloorGeo.rotateX(-Math.PI / 2);
+  const metalFloorMat = new THREE.MeshStandardMaterial({
+    map: tex.blackMetalFloorMap,
+    color: 0xffffff,
+    roughness: 0.3,
+    metalness: 0.84,
+  });
+  const metalFloor = new THREE.Mesh(metalFloorGeo, metalFloorMat);
+  metalFloor.position.set(centroid.x, floorY, centroid.z);
+  trackGroup.add(metalFloor);
+
+  // Layered Animated White Mist drifting above the Black Metal Flooring
+  const createWhiteMistMat = (opacity: number, speedScale: number) =>
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: portalUniforms.uTime,
+        uOpacity: { value: opacity },
+        uSpeed: { value: speedScale },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        uniform float uSpeed;
+        varying vec2 vUv;
+
+        void main() {
+          vec2 p = vUv * 11.0;
+          float t = uTime * uSpeed;
+          float m1 = sin(p.x * 1.3 + t * 0.25) * cos(p.y * 1.1 - t * 0.19);
+          float m2 = sin((p.x - p.y) * 0.85 + t * 0.16) * 0.5 + 0.5;
+          float m3 = cos(p.x * 2.1 + p.y * 1.7 - t * 0.22) * 0.5 + 0.5;
+          float billow = clamp(0.42 + 0.34 * m1 + 0.32 * m2 * m3, 0.0, 1.0);
+          float edgeFade = 1.0 - smoothstep(0.36, 0.5, length(vUv - 0.5));
+          vec3 whiteMist = mix(vec3(0.84, 0.93, 1.0), vec3(1.0, 1.0, 1.0), m2);
+          gl_FragColor = vec4(whiteMist, billow * edgeFade * uOpacity);
+        }
+      `,
+    });
+
+  const whiteMistGeo = new THREE.PlaneGeometry(2050, 2050);
+  whiteMistGeo.rotateX(-Math.PI / 2);
+  const whiteMistLow = new THREE.Mesh(whiteMistGeo, createWhiteMistMat(0.46, 1.0));
+  whiteMistLow.position.set(centroid.x, floorY + 12, centroid.z);
+  const whiteMistHigh = new THREE.Mesh(whiteMistGeo, createWhiteMistMat(0.24, 0.72));
+  whiteMistHigh.position.set(centroid.x, floorY + 26, centroid.z);
+  trackGroup.add(whiteMistLow, whiteMistHigh);
 
   // Giant Glowing Plasma Conduit Tubes physically connecting the Central Portal to all 3 Air Zone Tubes!
   const conduitGlassMat = new THREE.MeshBasicMaterial({
@@ -1704,6 +2040,12 @@ export function buildPortalHubScenery(
   return {
     animated,
     update,
-    textures: [tex.circuitBoardMap, tex.plasmaLogoMap, tex.benchCrowdMap, tex.particleGlowMap],
+    textures: [
+      tex.circuitBoardMap,
+      tex.blackMetalFloorMap,
+      tex.plasmaLogoMap,
+      tex.benchCrowdMap,
+      tex.particleGlowMap,
+    ],
   };
 }
